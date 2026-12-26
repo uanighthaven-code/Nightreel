@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Play,
@@ -10,19 +10,37 @@ import {
   Copy,
   Trash2,
   Clock,
+  Zap,
+  Moon,
+  Sun,
+  Layers,
+  Timer,
 } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
-import { buildDoubleFeaturePairings } from '../utils/recommendations';
-import { formatTimestamp, parseTimestamp } from '../utils/stats';
+import { fetchCollection } from '../lib/catalog';
+import {
+  buildDoubleFeaturePairings,
+  findSimilarVibeTitles,
+  franchiseKey,
+  type VibeShiftMode,
+} from '../utils/recommendations';
+import { computeBingeMath, computeEpisodeProgress, formatTimestamp, parseTimestamp } from '../utils/stats';
 import type { MediaItem, Profile, ProfileItemState, WatchPriority, WatchStatus } from '../types';
 
 const VIBE_OPTIONS = ['Cozy', 'Mind-bending', 'Slow burn', 'Tense', 'Funny', 'Visual feast', 'Late night', 'Emotional'];
 const MOOD_OPTIONS = ['Loved it', 'Mind-blown', 'Cozy', 'Thrilled', 'Moved', 'Meh'];
+const BINGE_PACES = [
+  { label: '1 ep/night', epsPerDay: 1 },
+  { label: '2 eps/night', epsPerDay: 2 },
+  { label: '3 eps/night', epsPerDay: 3 },
+  { label: 'Weekend binge', epsPerDay: 5 },
+];
 
 interface TitleDetailModalProps {
   item: MediaItem;
   detailsLoading: boolean;
   state?: ProfileItemState;
+  itemStates: Record<string, ProfileItemState>;
   catalog: MediaItem[];
   otherProfiles: Profile[];
   onClose: () => void;
@@ -38,6 +56,7 @@ export function TitleDetailModal({
   item,
   detailsLoading,
   state,
+  itemStates,
   catalog,
   otherProfiles,
   onClose,
@@ -54,17 +73,68 @@ export function TitleDetailModal({
   const [epNoteText, setEpNoteText] = useState('');
   const [epTimeText, setEpTimeText] = useState('');
   const [copyTargetId, setCopyTargetId] = useState(otherProfiles[0]?.id || '');
+  const [bingePace, setBingePace] = useState(2);
+  const [vibeMode, setVibeMode] = useState<VibeShiftMode | null>(null);
+  const [collectionData, setCollectionData] = useState<{ name: string; parts: MediaItem[] } | null>(null);
+  const [collectionLoading, setCollectionLoading] = useState(false);
+  const [franchiseOrder, setFranchiseOrder] = useState<'release' | 'latest'>('release');
 
   useEffect(() => {
     setNotesDraft(state?.notes || '');
   }, [item.id, state?.notes]);
+
+  useEffect(() => {
+    setVibeMode(null);
+    setCollectionData(null);
+    setFranchiseOrder('release');
+    if (!item.collectionId) return;
+    let alive = true;
+    setCollectionLoading(true);
+    fetchCollection(item.collectionId)
+      .then((res) => {
+        if (alive && res && res.parts.length >= 2) {
+          setCollectionData({ name: res.name, parts: res.parts });
+        }
+      })
+      .finally(() => {
+        if (alive) setCollectionLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [item.id, item.collectionId]);
 
   const episodes = item.episodes || [];
   const seasons = Array.from(new Set(episodes.map((e) => e.season))).sort((a, b) => a - b);
   const activeSeason = seasons.includes(selectedSeason) ? selectedSeason : seasons[0] || 1;
   const seasonEpisodes = episodes.filter((e) => e.season === activeSeason);
 
-  const doubleFeatures = buildDoubleFeaturePairings(item, catalog, 3);
+  const doubleFeatures = useMemo(() => buildDoubleFeaturePairings(item, catalog, 3), [item, catalog]);
+  const vibeMatches = useMemo(
+    () => (vibeMode ? findSimilarVibeTitles(item, vibeMode, catalog, 4) : []),
+    [item, vibeMode, catalog]
+  );
+  const bingeMath = useMemo(() => computeBingeMath(item, state), [item, state]);
+  const showProgress = useMemo(
+    () => (item.type !== 'movie' ? computeEpisodeProgress(state, item) : null),
+    [item, state]
+  );
+
+  const franchiseEntries = useMemo(() => {
+    if (collectionData && collectionData.parts.length >= 2) {
+      const list = [...collectionData.parts];
+      return franchiseOrder === 'release' ? list : list.reverse();
+    }
+    const fk = franchiseKey(item.title);
+    if (!fk) return [];
+    const matched = catalog
+      .filter((c) => franchiseKey(c.title) === fk)
+      .sort((a, b) => (a.year || 9999) - (b.year || 9999));
+    if (matched.length < 2) return [];
+    return franchiseOrder === 'release' ? matched : [...matched].reverse();
+  }, [collectionData, catalog, item.title, franchiseOrder]);
+
+  const franchiseLabel = collectionData?.name || `${item.title.replace(/[:\-–—].*$/, '').trim()} Watch Guide`;
   const watchedMap = state?.watchedEpisodes || {};
 
   const status: WatchStatus | undefined = state?.status;
@@ -435,6 +505,225 @@ export function TitleDetailModal({
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Smart Binge Math (TV & Anime) */}
+          {bingeMath && (
+            <div className="rounded-2xl bg-[#111827] border border-[#1F2D45] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Timer className="w-5 h-5 text-cyan-400" aria-hidden="true" />
+                  <h3 className="font-display text-lg font-semibold text-white">Smart Binge Math</h3>
+                </div>
+                {showProgress && showProgress.total > 0 && (
+                  <span className="font-mono text-xs text-cyan-300 tabular-nums">
+                    {showProgress.watched} / {showProgress.total} eps ({showProgress.percent}%)
+                  </span>
+                )}
+              </div>
+
+              {showProgress && showProgress.total > 0 && (
+                <div className="h-2 rounded-full bg-[#0A0F1A] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${showProgress.percent >= 100 ? 'bg-emerald-400' : 'bg-cyan-400'}`}
+                    style={{ width: `${showProgress.percent}%` }}
+                  />
+                </div>
+              )}
+
+              {bingeMath.remainingEpisodes === 0 ? (
+                <p className="text-sm text-emerald-300 font-medium">All caught up on this series.</p>
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <p className="text-sm text-slate-200 tabular-nums">
+                      <span className="font-mono font-semibold text-white">{bingeMath.remainingEpisodes}</span> episodes left ·{' '}
+                      <span className="font-mono font-semibold text-cyan-300">{bingeMath.formattedTotal}</span> total
+                      <span className="text-slate-400 text-xs"> (~{bingeMath.avgRuntimeMin} min/ep)</span>
+                    </p>
+                    <p className="text-base font-display font-semibold text-white tabular-nums">
+                      Finish in{' '}
+                      <span className="text-emerald-300">{bingeMath.daysAtPace(bingePace)}</span>{' '}
+                      {bingeMath.daysAtPace(bingePace) === 1 ? 'day' : 'days'} at {bingePace}{' '}
+                      {bingePace === 1 ? 'ep/day' : 'eps/day'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {BINGE_PACES.map((pace) => (
+                      <button
+                        key={pace.epsPerDay}
+                        type="button"
+                        onClick={() => setBingePace(pace.epsPerDay)}
+                        className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+                          bingePace === pace.epsPerDay
+                            ? 'bg-cyan-400 text-slate-950 border-cyan-400 font-semibold'
+                            : 'bg-[#0A0F1A] border-[#1F2D45] text-slate-300 hover:border-cyan-400/70'
+                        }`}
+                      >
+                        {pace.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Franchise / Watch-Order Guide */}
+          {(collectionLoading || franchiseEntries.length >= 2) && (
+            <div className="space-y-3 border-t border-[#1F2D45] pt-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-emerald-400" aria-hidden="true" />
+                  <h3 className="font-display text-lg font-semibold text-white">
+                    {collectionLoading && franchiseEntries.length < 2 ? 'Loading watch order…' : franchiseLabel}
+                  </h3>
+                </div>
+                {franchiseEntries.length >= 2 && (
+                  <div className="flex items-center gap-1 p-1 bg-[#111827] border border-[#1F2D45] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setFranchiseOrder('release')}
+                      className={`min-h-[36px] px-3 rounded-md text-xs font-medium whitespace-nowrap ${
+                        franchiseOrder === 'release' ? 'bg-[#162032] text-emerald-300' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Release order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFranchiseOrder('latest')}
+                      className={`min-h-[36px] px-3 rounded-md text-xs font-medium whitespace-nowrap ${
+                        franchiseOrder === 'latest' ? 'bg-[#162032] text-emerald-300' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Latest first
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {franchiseEntries.length >= 2 && (
+                <div className="space-y-2">
+                  {franchiseEntries.map((entry, idx) => {
+                    const entryState = itemStates[entry.id];
+                    const isWatched = entryState?.status === 'completed';
+                    const isCurrent = entry.id === item.id;
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${
+                          isCurrent
+                            ? 'bg-cyan-400/10 border-cyan-400/60'
+                            : 'bg-[#111827] border-[#1F2D45]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpsertState(entry, {
+                                status: isWatched ? 'watchlist' : 'completed',
+                                completedAt: isWatched ? undefined : new Date().toISOString(),
+                              })
+                            }
+                            aria-label={`Mark ${entry.title} as ${isWatched ? 'unwatched' : 'watched'}`}
+                            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+                              isWatched
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                                : 'bg-[#0A0F1A] border-[#1F2D45] text-transparent hover:border-cyan-400'
+                            }`}
+                          >
+                            <Check className="w-4 h-4" aria-hidden="true" />
+                          </button>
+                          <span className="font-mono text-xs text-slate-500 w-5 shrink-0 tabular-nums">
+                            {idx + 1}.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenItem(entry)}
+                            className="min-w-0 text-left hover:text-cyan-200"
+                          >
+                            <p className={`text-sm font-semibold truncate ${isCurrent ? 'text-cyan-200' : 'text-slate-100'}`}>
+                              {entry.title}
+                            </p>
+                            <p className="text-xs text-slate-400 font-mono tabular-nums">
+                              {entry.year}
+                              {entry.rating > 0 ? ` · ${entry.rating.toFixed(1)}/10` : ''}
+                              {isCurrent ? ' · Viewing now' : ''}
+                            </p>
+                          </button>
+                        </div>
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenItem(entry)}
+                            className="min-h-[36px] px-3 rounded-lg bg-[#0A0F1A] border border-[#1F2D45] hover:border-cyan-400 text-xs text-slate-200 shrink-0"
+                          >
+                            Open
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Similar Vibe Finder */}
+          <div className="space-y-3 border-t border-[#1F2D45] pt-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-white">Similar Vibe Finder</h3>
+                <p className="text-xs text-slate-400">Shift the mood from {item.title} and jump straight to a match.</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {([
+                  { id: 'faster', label: 'Faster-paced', Icon: Zap },
+                  { id: 'darker', label: 'Darker', Icon: Moon },
+                  { id: 'feel-good', label: 'More feel-good', Icon: Sun },
+                ] as const).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setVibeMode((prev) => (prev === id ? null : id))}
+                    className={`min-h-[42px] px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                      vibeMode === id
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-400 font-semibold'
+                        : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-cyan-400/70'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {vibeMode && vibeMatches.length > 0 && (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+                {vibeMatches.map((match) => (
+                  <button
+                    key={match.item.id}
+                    type="button"
+                    onClick={() => onOpenItem(match.item)}
+                    className="flex gap-3 p-2.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-left"
+                  >
+                    <div className="w-14 shrink-0">
+                      <MediaPoster src={match.item.posterUrl} alt={match.item.title} type={match.item.type} />
+                    </div>
+                    <div className="min-w-0 py-0.5 space-y-1">
+                      <p className="text-sm font-semibold text-slate-100 truncate">{match.item.title}</p>
+                      <p className="text-xs text-slate-400 tabular-nums">
+                        {match.item.year} · {match.item.runtimeMin} min
+                      </p>
+                      <p className="text-xs text-cyan-300/90 line-clamp-2">{match.reason}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Season & Episode List with Notes + Timestamp Resume Bookmarks */}

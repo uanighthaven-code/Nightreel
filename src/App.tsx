@@ -47,11 +47,13 @@ import { CompareView } from './components/CompareView';
 import { RecapView } from './components/RecapView';
 import { TitleDetailModal } from './components/TitleDetailModal';
 import { PlayerStage } from './components/PlayerStage';
+import { TvPlayer } from './components/TvPlayer';
 import { TonightPickModal } from './components/TonightPickModal';
 import { CustomEntryModal } from './components/CustomEntryModal';
 import { ProfileRoomModal } from './components/ProfileRoomModal';
 import { BackupQrModal } from './components/BackupQrModal';
 import { UndoToast } from './components/UndoToast';
+import { TvModeView } from './components/TvModeView';
 import type {
   Collection,
   CustomEntry,
@@ -87,10 +89,19 @@ export default function App() {
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [playingSession, setPlayingSession] = useState<{ item: MediaItem; season: number; episode: number } | null>(null);
+  const [useFullPlayer, setUseFullPlayer] = useState(false);
   const [showTonightPick, setShowTonightPick] = useState(false);
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [recapSection, setRecapSection] = useState<'overview' | 'journal'>('overview');
+  const [tvMode, setTvMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('nightreel_tv_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [undoQueue, setUndoQueue] = useState<UndoEntry[]>([]);
   const [snapshotBanner, setSnapshotBanner] = useState<{ title: string; count: number; items: Array<{ id: string; title: string; year: number; type: 'movie' | 'tv' | 'anime'; status: string; priority: string }> } | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -113,6 +124,14 @@ export default function App() {
   useEffect(() => {
     saveLocalStore(store);
   }, [store]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('nightreel_tv_mode', tvMode ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [tvMode]);
 
   // Startup connection check & auth listener
   useEffect(() => {
@@ -329,13 +348,24 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [playingSession]);
 
-  // Xbox Series S / Gamepad D-pad spatial focus navigation
+  const anyOverlayOpen = Boolean(
+    playingSession ||
+    selectedItem ||
+    showTonightPick ||
+    showAddCustom ||
+    showProfileModal ||
+    showBackupModal
+  );
+
+  // Xbox Series S / Gamepad D-pad spatial focus navigation (yields to TV Mode's O(1) engine when no overlay is open)
   useGamepadNav({
-    enabled: Boolean(activeProfile),
+    enabled: Boolean(activeProfile) && (!tvMode || anyOverlayOpen),
     audioCuesEnabled: Boolean(activeProfile?.audioCuesEnabled),
     onBack: () => {
-      if (playingSession) setPlayingSession(null);
-      else if (selectedItem) setSelectedItem(null);
+      if (playingSession) {
+        setPlayingSession(null);
+        setUseFullPlayer(false);
+      } else if (selectedItem) setSelectedItem(null);
       else if (showTonightPick) setShowTonightPick(false);
       else if (showAddCustom) setShowAddCustom(false);
       else if (showProfileModal) setShowProfileModal(false);
@@ -452,6 +482,7 @@ export default function App() {
         notes: existing?.notes || '',
         episodeNotes: existing?.episodeNotes || {},
         watchedEpisodes: existing?.watchedEpisodes || {},
+        totalEpisodes: item.totalEpisodes ?? existing?.totalEpisodes,
         lastSeason: existing?.lastSeason,
         lastEpisode: existing?.lastEpisode,
         lastSourceId: existing?.lastSourceId,
@@ -518,6 +549,7 @@ export default function App() {
   const handlePlayItem = (item: MediaItem, season = 1, episode = 1) => {
     setSelectedItem(null);
     setShowTonightPick(false);
+    setUseFullPlayer(false);
     setPlayingSession({ item, season, episode });
   };
 
@@ -714,12 +746,34 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#0A0F1A] text-slate-100 flex flex-col">
+      {tvMode ? (
+        <TvModeView
+          profile={activeProfile}
+          catalog={unifiedCatalog}
+          itemStates={activeItemStates}
+          recommendations={recommendations}
+          suspended={anyOverlayOpen}
+          onPlayItem={handlePlayItem}
+          onOpenItem={handleOpenItem}
+          onToggleWatchlist={(item) => {
+            const existing = activeItemStates[item.id];
+            const isSaved = existing?.status === 'watchlist' || existing?.status === 'watching';
+            upsertItemState(item, { status: isSaved ? 'dismissed' : 'watchlist', priority: existing?.priority || 'normal' });
+            notify(isSaved ? `Removed "${item.title}" from Watchlist` : `Saved "${item.title}" to Watchlist`);
+          }}
+          onOpenTonightPick={() => setShowTonightPick(true)}
+          onOpenProfiles={() => setShowProfileModal(true)}
+          onExitTvMode={() => setTvMode(false)}
+        />
+      ) : (
+        <>
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         activeProfile={activeProfile}
         activeRoom={activeRoom}
         onOpenProfileModal={() => setShowProfileModal(true)}
+        onEnterTvMode={() => setTvMode(true)}
       />
 
       <main className="flex-1 w-full max-w-[1220px] mx-auto px-5 sm:px-8 lg:px-12 py-6 lg:py-9">
@@ -763,7 +817,14 @@ export default function App() {
             onPlayItem={handlePlayItem}
             onRefreshForYou={() => setRecSeed((s) => s + 1)}
             onOpenTonightPick={() => setShowTonightPick(true)}
-            onNavigate={setActiveTab}
+            onOpenJournal={() => {
+              setRecapSection('journal');
+              setActiveTab('recap');
+            }}
+            onNavigate={(tab) => {
+              if (tab === 'recap') setRecapSection('overview');
+              setActiveTab(tab);
+            }}
           />
         )}
 
@@ -902,7 +963,15 @@ export default function App() {
         )}
 
         {activeTab === 'recap' && (
-          <RecapView profile={activeProfile} stats={stats} onBack={() => setActiveTab('home')} />
+          <RecapView
+            profile={activeProfile}
+            stats={stats}
+            itemStates={activeItemStates}
+            catalog={unifiedCatalog}
+            initialSection={recapSection}
+            onOpenItem={handleOpenItem}
+            onBack={() => setActiveTab('home')}
+          />
         )}
       </main>
 
@@ -910,8 +979,28 @@ export default function App() {
         <div className="max-w-[1220px] mx-auto flex flex-wrap items-center justify-between gap-4 text-sm text-slate-400">
           <span>NightReel · Profile: <span className="text-slate-200">{activeProfile.name}</span></span>
           <div className="flex flex-wrap items-center gap-5">
-            <button type="button" onClick={() => setActiveTab('recap')} className="min-h-[40px] hover:text-cyan-300">
+            <button
+              type="button"
+              onClick={() => {
+                setRecapSection('overview');
+                setActiveTab('recap');
+              }}
+              className="min-h-[40px] hover:text-cyan-300"
+            >
               Year in Review
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecapSection('journal');
+                setActiveTab('recap');
+              }}
+              className="min-h-[40px] hover:text-emerald-300"
+            >
+              Watch Journal
+            </button>
+            <button type="button" onClick={() => setTvMode(true)} className="min-h-[40px] hover:text-cyan-300">
+              TV Mode
             </button>
             <button type="button" onClick={() => setShowBackupModal(true)} className="min-h-[40px] hover:text-cyan-300">
               Backup &amp; QR Transfer
@@ -922,6 +1011,8 @@ export default function App() {
           </div>
         </div>
       </footer>
+        </>
+      )}
 
       {/* Modals & Fullscreen Player */}
       {selectedItem && (
@@ -929,6 +1020,7 @@ export default function App() {
           item={selectedItem}
           detailsLoading={detailsLoading}
           state={activeItemStates[selectedItem.id]}
+          itemStates={activeItemStates}
           catalog={unifiedCatalog}
           otherProfiles={otherProfiles}
           onClose={() => setSelectedItem(null)}
@@ -948,7 +1040,45 @@ export default function App() {
         />
       )}
 
-      {playingSession && (
+      {playingSession && tvMode && !useFullPlayer && (
+        <TvPlayer
+          item={playingSession.item}
+          initialSeason={playingSession.season}
+          initialEpisode={playingSession.episode}
+          profile={activeProfile}
+          room={activeRoom}
+          itemState={activeItemStates[playingSession.item.id]}
+          sourceSettings={activeSourceSettings}
+          onClose={() => {
+            setPlayingSession(null);
+            setUseFullPlayer(false);
+          }}
+          onOpenFullControls={() => setUseFullPlayer(true)}
+          onRecordPlayback={handleRecordPlayback}
+          onMarkEpisodeComplete={(item, s, e) => {
+            const existing = activeItemStates[item.id];
+            const epKey = `${s}-${e}`;
+            upsertItemState(item, {
+              status: item.type === 'movie' ? 'completed' : 'watching',
+              completedAt: item.type === 'movie' ? new Date().toISOString() : existing?.completedAt,
+              watchedEpisodes: { ...(existing?.watchedEpisodes || {}), [epKey]: true },
+              lastSeason: s,
+              lastEpisode: e,
+            });
+          }}
+          onSaveMoodCheckIn={(item, mood, rating) => {
+            upsertItemState(item, {
+              reactionMood: mood,
+              ...(rating ? { rating } : {}),
+              loved: mood === 'Loved it',
+            });
+            notify(`Saved mood check-in: ${mood}`);
+          }}
+          onCancelSyncTimer={handleCancelSyncTimer}
+        />
+      )}
+
+      {playingSession && (!tvMode || useFullPlayer) && (
         <PlayerStage
           item={playingSession.item}
           initialSeason={playingSession.season}
@@ -957,7 +1087,10 @@ export default function App() {
           room={activeRoom}
           itemState={activeItemStates[playingSession.item.id]}
           sourceSettings={activeSourceSettings}
-          onClose={() => setPlayingSession(null)}
+          onClose={() => {
+            setPlayingSession(null);
+            setUseFullPlayer(false);
+          }}
           onSaveSourceSettings={handleSaveSourceSettings}
           onRecordPlayback={handleRecordPlayback}
           onMarkEpisodeComplete={(item, s, e) => {
@@ -1026,6 +1159,8 @@ export default function App() {
           activeRoomId={activeRoom.id}
           activeProfile={activeProfile}
           signedInEmail={user?.email}
+          tvMode={tvMode}
+          onToggleTvMode={() => setTvMode((prev) => !prev)}
           onClose={() => setShowProfileModal(false)}
           onSwitchProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
           onCreateProfile={(data) => {

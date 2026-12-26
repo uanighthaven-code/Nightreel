@@ -1,3 +1,4 @@
+import { Tv } from 'lucide-react';
 import type { NavTab, Profile, Room } from '../types';
 
 interface TopBarProps {
@@ -6,6 +7,7 @@ interface TopBarProps {
   activeProfile: Profile;
   activeRoom: Room | null;
   onOpenProfileModal: () => void;
+  onEnterTvMode?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -21,6 +23,7 @@ export function TopBar({
   onSelectTab,
   activeProfile,
   onOpenProfileModal,
+  onEnterTvMode,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 bg-[#0A0F1A]/95 border-b border-[#1F2D45]">
@@ -53,21 +56,34 @@ export function TopBar({
           })}
         </nav>
 
-        <button
-          type="button"
-          onClick={onOpenProfileModal}
-          aria-label={`Open profile switcher for ${activeProfile.name}`}
-          className="min-h-[46px] px-4 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] flex items-center gap-2.5 text-sm font-medium text-slate-100 whitespace-nowrap shrink-0"
-        >
-          <span
-            className="w-7 h-7 rounded-md flex items-center justify-center text-xs font-bold text-slate-950 shrink-0"
-            style={{ backgroundColor: activeProfile.avatarColor }}
-            aria-hidden="true"
+        <div className="flex items-center gap-2.5 shrink-0">
+          {onEnterTvMode && (
+            <button
+              type="button"
+              onClick={onEnterTvMode}
+              aria-label="Enter TV Mode"
+              className="hidden sm:flex min-h-[46px] px-3.5 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] items-center gap-2 text-sm font-medium text-cyan-300 whitespace-nowrap shrink-0"
+            >
+              <Tv className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>TV Mode</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenProfileModal}
+            aria-label={`Open profile switcher for ${activeProfile.name}`}
+            className="min-h-[46px] px-4 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] flex items-center gap-2.5 text-sm font-medium text-slate-100 whitespace-nowrap shrink-0"
           >
-            {activeProfile.avatarGlyph}
-          </span>
-          <span className="max-w-[120px] truncate">{activeProfile.name}</span>
-        </button>
+            <span
+              className="w-7 h-7 rounded-md flex items-center justify-center text-xs font-bold text-slate-950 shrink-0"
+              style={{ backgroundColor: activeProfile.avatarColor }}
+              aria-hidden="true"
+            >
+              {activeProfile.avatarGlyph}
+            </span>
+            <span className="max-w-[120px] truncate">{activeProfile.name}</span>
+          </button>
+        </div>
       </div>
 
       {/* Compact mobile nav bar kept well under 15% viewport height */}

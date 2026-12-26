@@ -47,6 +47,8 @@ export interface MediaItem {
   totalSeasons?: number;
   totalEpisodes?: number;
   episodes?: EpisodeInfo[];
+  collectionId?: string;
+  collectionName?: string;
   sourceProvider: 'tmdb' | 'tvmaze' | 'jikan' | 'itunes' | 'custom';
   isCustom?: boolean;
 }
@@ -88,6 +90,7 @@ export interface ProfileItemState {
   notes: string;
   episodeNotes: Record<string, EpisodeNote>;
   watchedEpisodes: Record<string, boolean>;
+  totalEpisodes?: number;
   lastSeason?: number;
   lastEpisode?: number;
   lastSourceId?: string;

@@ -187,6 +187,51 @@ export function pickBestDefaultSourceId(
   return enabled[0].id;
 }
 
+export const POPUP_SHIELD_SANDBOX =
+  'allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock';
+
+export function getSandboxSources(settings: SourceSettings): VideoSource[] {
+  const enabledSandbox = getEnabledSources(settings).filter((s) => s.allowSandbox);
+  if (enabledSandbox.length > 0) return enabledSandbox;
+  return BUILT_IN_SOURCES.filter((s) => s.allowSandbox);
+}
+
+export function pickBestSandboxSourceId(
+  item: MediaItem,
+  settings: SourceSettings,
+  preferredId?: string
+): string {
+  const sandboxSources = getSandboxSources(settings);
+  if (sandboxSources.length === 0) return 'vidprime';
+  const hasTmdb = Boolean(item.tmdbId && /^\d+$/.test(item.tmdbId.trim()));
+  const hasImdb = Boolean(item.imdbId && /^tt\d+$/i.test(item.imdbId.trim()));
+
+  if (preferredId && sandboxSources.some((s) => s.id === preferredId)) {
+    const pref = sandboxSources.find((s) => s.id === preferredId)!;
+    if (hasTmdb || !hasImdb || pref.supportsImdb !== false) {
+      return pref.id;
+    }
+  }
+
+  if (!hasTmdb && hasImdb) {
+    const imdbCapable = sandboxSources.find((s) => s.supportsImdb);
+    if (imdbCapable) return imdbCapable.id;
+  }
+
+  return sandboxSources[0].id;
+}
+
+export function getNextSandboxSourceId(
+  currentId: string,
+  settings: SourceSettings
+): string | null {
+  const sandboxSources = getSandboxSources(settings);
+  if (sandboxSources.length === 0) return null;
+  const idx = sandboxSources.findIndex((s) => s.id === currentId);
+  if (idx === -1) return sandboxSources[0].id;
+  return sandboxSources[(idx + 1) % sandboxSources.length].id;
+}
+
 export function getNextSourceId(
   currentId: string,
   settings: SourceSettings

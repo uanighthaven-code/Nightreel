@@ -4,19 +4,27 @@ import {
   BUILT_IN_SOURCES,
   DEFAULT_SOURCE_SETTINGS,
   buildSourceUrl,
+  getNextSandboxSourceId,
   getNextSourceId,
+  getSandboxSources,
   isSafeHttpUrl,
   pickBestDefaultSourceId,
+  pickBestSandboxSourceId,
 } from './sources';
 import {
   buildDoubleFeaturePairings,
   buildRecommendations,
   filterTonightPickCandidates,
+  findSimilarVibeTitles,
   franchiseKey,
+  groupCatalogFranchises,
 } from './recommendations';
 import { DEFAULT_DISCOVER_FILTERS, filterCatalog } from './filters';
 import {
+  buildMonthlyJournal,
   compareProfiles,
+  computeBingeMath,
+  computeEpisodeProgress,
   computeStreaks,
   computeWatchStats,
   formatTimestamp,
@@ -30,6 +38,7 @@ import {
   validateAndParseBackup,
   verifyPin,
 } from './backup';
+import { buildTvRows, stepTvFocus } from './tvMode';
 import type { MediaItem, ProfileItemState } from '../types';
 
 const sampleCatalog: MediaItem[] = [
@@ -240,4 +249,206 @@ test('backup: validates JSON, hashes PINs, and roundtrips shareable snapshots', 
   const decoded = decodeSnapshotHash(encoded);
   assert.equal(decoded?.title, 'Friday Night');
   assert.equal(decoded?.items[0].title, 'Arrival');
+});
+
+test('new features: vibe finder, franchise grouping, episode progress, binge math, watch journal', () => {
+  const richerCatalog: MediaItem[] = [
+    ...sampleCatalog,
+    {
+      id: 'tmdb-movie-3',
+      title: 'Dune',
+      type: 'movie',
+      year: 2021,
+      runtimeMin: 155,
+      rating: 8.0,
+      genres: ['Sci-Fi', 'Adventure'],
+      overview: 'A noble family becomes embroiled in a war for control of a desert planet.',
+      cast: [],
+      directors: ['Denis Villeneuve'],
+      triggerWarnings: [],
+      collectionId: '726871',
+      collectionName: 'Dune Collection',
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'tmdb-movie-4',
+      title: 'Dune: Part Two',
+      type: 'movie',
+      year: 2024,
+      runtimeMin: 166,
+      rating: 8.5,
+      genres: ['Sci-Fi', 'Adventure'],
+      overview: 'Paul Atreides unites with the Fremen for revenge.',
+      cast: [],
+      directors: ['Denis Villeneuve'],
+      triggerWarnings: [],
+      collectionId: '726871',
+      collectionName: 'Dune Collection',
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'tmdb-movie-5',
+      title: 'Paddington',
+      type: 'movie',
+      year: 2014,
+      runtimeMin: 95,
+      rating: 7.5,
+      genres: ['Comedy', 'Family', 'Adventure'],
+      overview: 'A warm, joyful story about a kind bear finding home and friends.',
+      cast: [],
+      directors: ['Paul King'],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'tmdb-movie-6',
+      title: 'Se7en',
+      type: 'movie',
+      year: 1995,
+      runtimeMin: 127,
+      rating: 8.4,
+      genres: ['Crime', 'Thriller', 'Mystery'],
+      overview: 'A grim murder investigation hunts a sinister killer.',
+      cast: [],
+      directors: ['David Fincher'],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+  ];
+
+  const feelGood = findSimilarVibeTitles(richerCatalog[0], 'feel-good', richerCatalog, 2);
+  assert.equal(feelGood[0].item.title, 'Paddington');
+
+  const darker = findSimilarVibeTitles(richerCatalog[0], 'darker', richerCatalog, 2);
+  assert.equal(darker[0].item.title, 'Se7en');
+
+  const faster = findSimilarVibeTitles(richerCatalog[1], 'faster', richerCatalog, 2);
+  assert.ok(faster.length === 2);
+
+  const groups = groupCatalogFranchises(richerCatalog);
+  const duneGroup = groups.find((g) => g.key === 'col-726871');
+  assert.ok(duneGroup);
+  assert.equal(duneGroup?.items.length, 2);
+  assert.equal(duneGroup?.items[0].year, 2021);
+  assert.equal(duneGroup?.items[1].year, 2024);
+
+  const show: MediaItem = { ...sampleCatalog[2], totalEpisodes: 12, runtimeMin: 25 };
+  const showState = makeState({
+    itemId: show.id,
+    title: show.title,
+    type: 'anime',
+    status: 'watching',
+    watchedEpisodes: { '1-1': true, '1-2': true, '1-3': true, '1-4': true },
+    totalEpisodes: 12,
+  });
+  const prog = computeEpisodeProgress(showState, show);
+  assert.deepEqual(prog, { watched: 4, total: 12, percent: 33 });
+
+  const binge = computeBingeMath(show, showState);
+  assert.equal(binge?.remainingEpisodes, 8);
+  assert.equal(binge?.remainingMinutes, 200);
+  assert.equal(binge?.formattedTotal, '3h 20m');
+  assert.equal(binge?.daysAtPace(3), 3);
+
+  const journalStates: Record<string, ProfileItemState> = {
+    m1: makeState({
+      itemId: 'm1',
+      title: 'Arrival',
+      type: 'movie',
+      status: 'completed',
+      completedAt: '2026-12-14T21:00:00Z',
+      reactionMood: 'Mind-blown',
+      notes: 'Amazing sound design\nWatch again soon',
+      rating: 9,
+    }),
+    t1: makeState({
+      itemId: 't1',
+      title: 'Cowboy Bebop',
+      type: 'anime',
+      status: 'watching',
+      episodeNotes: {
+        '1-5': { note: 'Cathedral scene is timeless', updatedAt: '2026-12-14T22:15:00Z' },
+      },
+    }),
+  };
+  const decJournal = buildMonthlyJournal(journalStates, 2026, 11);
+  assert.equal(decJournal.length, 1);
+  assert.equal(decJournal[0].day, 14);
+  assert.equal(decJournal[0].entries.length, 2);
+  assert.equal(decJournal[0].entries[0].note, 'Amazing sound design');
+  assert.equal(decJournal[0].entries[1].episodeLabel, 'S1 E5');
+});
+
+test('tvMode: builds curated rows and steps focus deterministically with row memory', () => {
+  const states: Record<string, ProfileItemState> = {
+    'jikan-10': makeState({
+      itemId: 'jikan-10',
+      title: 'Cowboy Bebop',
+      type: 'anime',
+      status: 'watching',
+      totalEpisodes: 26,
+      watchedEpisodes: { '1-1': true, '1-2': true },
+    }),
+  };
+  const recs = [{ item: sampleCatalog[0], score: 9, reason: 'Match' }];
+  const rows = buildTvRows(sampleCatalog, states, recs, 'home');
+  assert.equal(rows[0].id, 'upnext');
+  assert.equal(rows[0].items[0].totalEpisodes, 26);
+  assert.ok(rows.some((r) => r.id === 'movies'));
+  assert.ok(rows.some((r) => r.id === 'anime'));
+
+  const lengths = [4, 2, 5];
+  let state = { row: 0, col: 0, rowCols: {} };
+  state = stepTvFocus(state, 'right', lengths);
+  state = stepTvFocus(state, 'right', lengths);
+  state = stepTvFocus(state, 'right', lengths);
+  assert.equal(state.col, 3);
+  state = stepTvFocus(state, 'down', lengths);
+  assert.equal(state.row, 1);
+  assert.equal(state.col, 1); // clamped to row 1 length 2
+  state = stepTvFocus(state, 'up', lengths);
+  assert.equal(state.row, 0);
+  assert.equal(state.col, 3); // remembered col 3 on row 0
+  state = stepTvFocus(state, 'left', lengths);
+  assert.equal(state.col, 2);
+});
+
+test('tvPlayer: restricts to verified sandbox sources with smart IMDb and fallback selection', () => {
+  const sandboxList = getSandboxSources(DEFAULT_SOURCE_SETTINGS);
+  assert.deepEqual(
+    sandboxList.map((s) => s.id),
+    ['vidprime', 'cinesrc', 'vidsrc-pm']
+  );
+
+  // Falls back to built-in sandbox list if user disabled all three
+  const fallbackList = getSandboxSources({
+    ...DEFAULT_SOURCE_SETTINGS,
+    disabledSourceIds: ['vidprime', 'cinesrc', 'vidsrc-pm'],
+  });
+  assert.equal(fallbackList.length, 3);
+
+  // Non-sandbox preferred ID is ignored for TV Mode player
+  assert.equal(
+    pickBestSandboxSourceId(sampleCatalog[0], DEFAULT_SOURCE_SETTINGS, 'vidlink'),
+    'vidprime'
+  );
+  // Sandbox preferred ID is honored for TMDB titles
+  assert.equal(
+    pickBestSandboxSourceId(sampleCatalog[0], DEFAULT_SOURCE_SETTINGS, 'cinesrc'),
+    'cinesrc'
+  );
+  // IMDb-only item selects VidSrc PM automatically
+  const imdbOnlyItem: MediaItem = {
+    ...sampleCatalog[3],
+    tmdbId: undefined,
+    imdbId: 'tt0903747',
+  };
+  assert.equal(
+    pickBestSandboxSourceId(imdbOnlyItem, DEFAULT_SOURCE_SETTINGS, 'vidprime'),
+    'vidsrc-pm'
+  );
+
+  assert.equal(getNextSandboxSourceId('vidprime', DEFAULT_SOURCE_SETTINGS), 'cinesrc');
+  assert.equal(getNextSandboxSourceId('cinesrc', DEFAULT_SOURCE_SETTINGS), 'vidsrc-pm');
+  assert.equal(getNextSandboxSourceId('vidsrc-pm', DEFAULT_SOURCE_SETTINGS), 'vidprime');
 });

@@ -1,0 +1,586 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Play,
+  Info,
+  Bookmark,
+  Check,
+  Home,
+  Tv,
+  Film,
+  Sparkles,
+  Clock,
+  Shuffle,
+  LogOut,
+  User,
+} from 'lucide-react';
+import { buildTvRows, stepTvFocus, type TvCategory, type TvFocusState } from '../utils/tvMode';
+import { computeEpisodeProgress } from '../utils/stats';
+import { playFocusCue } from '../utils/audioCues';
+import type { Recommendation } from '../utils/recommendations';
+import type { MediaItem, Profile, ProfileItemState } from '../types';
+
+interface TvModeViewProps {
+  profile: Profile;
+  catalog: MediaItem[];
+  itemStates: Record<string, ProfileItemState>;
+  recommendations: Recommendation[];
+  suspended?: boolean;
+  onPlayItem: (item: MediaItem, season?: number, episode?: number) => void;
+  onOpenItem: (item: MediaItem) => void;
+  onToggleWatchlist: (item: MediaItem) => void;
+  onOpenTonightPick: () => void;
+  onOpenProfiles: () => void;
+  onExitTvMode: () => void;
+}
+
+const TILE_WIDTH = 166;
+const TILE_GAP = 16;
+const TILE_STRIDE = TILE_WIDTH + TILE_GAP;
+const ROW_HEIGHT = 322;
+
+const NAV_ITEMS: Array<{ id: TvCategory; label: string; Icon: typeof Home }> = [
+  { id: 'home', label: 'Home', Icon: Home },
+  { id: 'upnext', label: 'Up Next', Icon: Clock },
+  { id: 'movie', label: 'Movies', Icon: Film },
+  { id: 'tv', label: 'TV', Icon: Tv },
+  { id: 'anime', label: 'Anime', Icon: Sparkles },
+  { id: 'watchlist', label: 'Saved', Icon: Bookmark },
+];
+
+interface TvPosterTileProps {
+  item: MediaItem;
+  state?: ProfileItemState;
+  focused: boolean;
+  showProgress?: boolean;
+  onHover: () => void;
+  onSelect: () => void;
+}
+
+const TvPosterTile = memo(function TvPosterTile({
+  item,
+  state,
+  focused,
+  showProgress,
+  onHover,
+  onSelect,
+}: TvPosterTileProps) {
+  const progress =
+    showProgress && item.type !== 'movie' && state
+      ? computeEpisodeProgress(state, item)
+      : null;
+
+  return (
+    <button
+      type="button"
+      onMouseEnter={onHover}
+      onFocus={onHover}
+      onClick={onSelect}
+      style={{ width: `${TILE_WIDTH}px` }}
+      aria-label={`${item.title} (${item.year})`}
+      className={`tv-tile shrink-0 text-left rounded-xl overflow-hidden bg-[#111827] border-2 focus:outline-none ${
+        focused
+          ? 'tv-tile-focused border-cyan-400 shadow-[0_0_0_3px_rgba(34,211,238,0.28)]'
+          : 'border-[#1F2D45]/80 opacity-85 hover:opacity-100'
+      }`}
+    >
+      <div className="relative aspect-[2/3] w-full bg-[#0D1322] overflow-hidden">
+        {item.posterUrl ? (
+          <img
+            src={item.posterUrl}
+            alt={item.title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center p-3 text-center text-xs text-slate-400 font-display">
+            {item.title}
+          </div>
+        )}
+        {state?.status === 'completed' && (
+          <span
+            aria-label="Watched"
+            className="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[3]" aria-hidden="true" />
+          </span>
+        )}
+        {progress && progress.total > 0 && progress.watched > 0 && (
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-2 pt-5 pb-2 space-y-1">
+            <div className="flex justify-between text-[10px] font-mono text-slate-200 tabular-nums">
+              <span>{progress.watched}/{progress.total}</span>
+              <span className="text-cyan-300">{progress.percent}%</span>
+            </div>
+            <div className="h-1 rounded-full bg-white/20 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-cyan-400"
+                style={{ width: `${progress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </button>
+  );
+});
+
+export function TvModeView({
+  profile,
+  catalog,
+  itemStates,
+  recommendations,
+  suspended = false,
+  onPlayItem,
+  onOpenItem,
+  onToggleWatchlist,
+  onOpenTonightPick,
+  onOpenProfiles,
+  onExitTvMode,
+}: TvModeViewProps) {
+  const [category, setCategory] = useState<TvCategory>('home');
+  const [focus, setFocus] = useState<TvFocusState>({ row: 0, col: 0, rowCols: {} });
+  const [railExpanded, setRailExpanded] = useState(false);
+  const wheelLockRef = useRef(0);
+  const lastPadMoveRef = useRef(0);
+  const lastPadBtnRef = useRef<Record<string, boolean>>({});
+  const audioOn = Boolean(profile.audioCuesEnabled);
+
+  const rows = useMemo(
+    () => buildTvRows(catalog, itemStates, recommendations, category),
+    [catalog, itemStates, recommendations, category]
+  );
+
+  const rowLengths = useMemo(() => rows.map((r) => r.items.length), [rows]);
+
+  // Keep focus clamped whenever rows change
+  useEffect(() => {
+    setFocus((prev) => {
+      if (rows.length === 0) return { row: 0, col: 0, rowCols: {} };
+      const nextRow = Math.min(prev.row, rows.length - 1);
+      const nextCol = Math.min(prev.col, Math.max(0, rows[nextRow].items.length - 1));
+      if (nextRow === prev.row && nextCol === prev.col) return prev;
+      return { ...prev, row: nextRow, col: nextCol };
+    });
+  }, [rows]);
+
+  const activeRow = rows[Math.min(focus.row, Math.max(0, rows.length - 1))];
+  const featuredItem = activeRow?.items[Math.min(focus.col, Math.max(0, (activeRow?.items.length || 1) - 1))] || null;
+  const featuredState = featuredItem ? itemStates[featuredItem.id] : undefined;
+  const featuredProgress =
+    featuredItem && featuredItem.type !== 'movie' && featuredState
+      ? computeEpisodeProgress(featuredState, featuredItem)
+      : null;
+
+  const moveFocus = useCallback(
+    (dir: 'up' | 'down' | 'left' | 'right') => {
+      if (rowLengths.length === 0) return;
+      setFocus((prev) => {
+        const next = stepTvFocus(prev, dir, rowLengths);
+        if (next.row !== prev.row || next.col !== prev.col) {
+          playFocusCue('tick', audioOn);
+        }
+        return next;
+      });
+    },
+    [rowLengths, audioOn]
+  );
+
+  // Deterministic keyboard navigation (Arrow keys / Enter / Space / Escape)
+  useEffect(() => {
+    if (suspended) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        moveFocus('right');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        moveFocus('left');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveFocus('down');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveFocus('up');
+      } else if ((e.key === 'Enter' || e.key === ' ') && featuredItem && tag !== 'BUTTON' && tag !== 'A') {
+        e.preventDefault();
+        playFocusCue('select', audioOn);
+        if (e.shiftKey || e.key === ' ') {
+          onPlayItem(featuredItem, featuredState?.lastSeason || 1, featuredState?.lastEpisode || 1);
+        } else {
+          onOpenItem(featuredItem);
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        playFocusCue('back', audioOn);
+        onExitTvMode();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [suspended, moveFocus, featuredItem, featuredState, onPlayItem, onOpenItem, onExitTvMode, audioOn]);
+
+  // Xbox Series S / Gamepad deterministic O(1) polling inside TV Mode
+  useEffect(() => {
+    if (suspended || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    let raf = 0;
+    const tick = () => {
+      const pad = navigator.getGamepads().find((p) => p && p.connected);
+      if (pad) {
+        const now = performance.now();
+        const ax = pad.axes[0] || 0;
+        const ay = pad.axes[1] || 0;
+        const dir: 'up' | 'down' | 'left' | 'right' | null =
+          pad.buttons[12]?.pressed || ay < -0.6
+            ? 'up'
+            : pad.buttons[13]?.pressed || ay > 0.6
+            ? 'down'
+            : pad.buttons[14]?.pressed || ax < -0.6
+            ? 'left'
+            : pad.buttons[15]?.pressed || ax > 0.6
+            ? 'right'
+            : null;
+
+        if (dir && now - lastPadMoveRef.current > 165) {
+          lastPadMoveRef.current = now;
+          moveFocus(dir);
+        }
+
+        const aPressed = Boolean(pad.buttons[0]?.pressed);
+        if (aPressed && !lastPadBtnRef.current.a && featuredItem) {
+          playFocusCue('select', audioOn);
+          onPlayItem(featuredItem, featuredState?.lastSeason || 1, featuredState?.lastEpisode || 1);
+        }
+        lastPadBtnRef.current.a = aPressed;
+
+        const xPressed = Boolean(pad.buttons[2]?.pressed);
+        if (xPressed && !lastPadBtnRef.current.x && featuredItem) {
+          playFocusCue('select', audioOn);
+          onOpenItem(featuredItem);
+        }
+        lastPadBtnRef.current.x = xPressed;
+
+        const bPressed = Boolean(pad.buttons[1]?.pressed);
+        if (bPressed && !lastPadBtnRef.current.b) {
+          playFocusCue('back', audioOn);
+          onExitTvMode();
+        }
+        lastPadBtnRef.current.b = bPressed;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [suspended, moveFocus, featuredItem, featuredState, onPlayItem, onOpenItem, onExitTvMode, audioOn]);
+
+  // Smooth mouse-wheel / Magic Remote wheel row navigation
+  const handleWheel = (e: React.WheelEvent) => {
+    const now = performance.now();
+    if (now - wheelLockRef.current < 160) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 12) {
+      wheelLockRef.current = now;
+      moveFocus(e.deltaX > 0 ? 'right' : 'left');
+    } else if (Math.abs(e.deltaY) > 18) {
+      wheelLockRef.current = now;
+      moveFocus(e.deltaY > 0 ? 'down' : 'up');
+    }
+  };
+
+  const verticalShiftPx = Math.max(0, focus.row) * ROW_HEIGHT;
+  const heroBackdrop = featuredItem?.backdropUrl || featuredItem?.posterUrl;
+  const inWatchlist = featuredState?.status === 'watchlist' || featuredState?.status === 'watching';
+
+  return (
+    <div
+      onWheel={handleWheel}
+      className="fixed inset-0 z-20 bg-[#070B14] text-slate-100 overflow-hidden select-none"
+      role="region"
+      aria-label="NightReel TV Mode"
+    >
+      {/* Live Spotlight Backdrop (pure GPU opacity, no expensive blur filter) */}
+      <div className="absolute inset-0 pointer-events-none">
+        {heroBackdrop && (
+          <img
+            key={heroBackdrop}
+            src={heroBackdrop}
+            alt=""
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="absolute right-0 top-0 w-[78%] h-[68%] object-cover object-top opacity-45 transition-opacity duration-300"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-r from-[#070B14] via-[#070B14]/88 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#070B14] via-[#070B14]/55 to-transparent" />
+      </div>
+
+      {/* Slim Left Icon Rail (overlay expansion prevents ANY row layout reflow) */}
+      <aside
+        onMouseEnter={() => setRailExpanded(true)}
+        onMouseLeave={() => setRailExpanded(false)}
+        aria-label="TV Mode navigation"
+        className={`absolute left-0 top-0 bottom-0 z-30 flex flex-col justify-between py-6 px-3.5 transition-[width,background-color] duration-200 ${
+          railExpanded
+            ? 'w-[216px] bg-[#070B14]/95 border-r border-[#1F2D45]'
+            : 'w-[76px] bg-gradient-to-r from-[#070B14]/95 to-transparent'
+        }`}
+      >
+        <div className="space-y-6">
+          <div className="flex items-center gap-3 px-2 h-10 overflow-hidden">
+            <span className="w-8 h-8 rounded-lg bg-cyan-400 text-slate-950 font-display font-bold text-base flex items-center justify-center shrink-0">
+              N
+            </span>
+            {railExpanded && (
+              <span className="font-display text-lg font-bold text-white whitespace-nowrap">NightReel TV</span>
+            )}
+          </div>
+
+          <nav className="space-y-1.5">
+            {NAV_ITEMS.map(({ id, label, Icon }) => {
+              const active = category === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setCategory(id);
+                    setFocus({ row: 0, col: 0, rowCols: {} });
+                    playFocusCue('select', audioOn);
+                  }}
+                  aria-label={label}
+                  className={`w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap ${
+                    active
+                      ? 'bg-cyan-400/18 text-cyan-300 border border-cyan-400/40'
+                      : 'text-slate-400 border border-transparent hover:text-white hover:bg-[#162032]/80'
+                  }`}
+                >
+                  <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                  {railExpanded && <span className="text-sm font-medium">{label}</span>}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={onOpenTonightPick}
+              aria-label="Tonight's Pick"
+              className="w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap text-slate-400 border border-transparent hover:text-white hover:bg-[#162032]/80"
+            >
+              <Shuffle className="w-5 h-5 shrink-0" aria-hidden="true" />
+              {railExpanded && <span className="text-sm font-medium">Tonight&apos;s Pick</span>}
+            </button>
+          </nav>
+        </div>
+
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={onOpenProfiles}
+            aria-label={`Profile: ${profile.name}`}
+            className="w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap text-slate-300 hover:bg-[#162032]/80"
+          >
+            <span
+              className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-slate-950 shrink-0"
+              style={{ backgroundColor: profile.avatarColor }}
+              aria-hidden="true"
+            >
+              {profile.avatarGlyph || <User className="w-3.5 h-3.5" />}
+            </span>
+            {railExpanded && <span className="text-sm font-medium truncate">{profile.name}</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={onExitTvMode}
+            aria-label="Exit TV Mode"
+            className="w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap text-slate-400 hover:text-cyan-300 hover:bg-[#162032]/80"
+          >
+            <LogOut className="w-5 h-5 shrink-0" aria-hidden="true" />
+            {railExpanded && <span className="text-sm font-medium">Exit TV Mode</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Stage (overscan-safe padding) */}
+      <div className="relative z-10 h-full pl-[96px] sm:pl-[108px] pr-6 sm:pr-12 pt-7 sm:pt-9 flex flex-col">
+        {/* Top Live Spotlight Billboard */}
+        <section className="shrink-0 h-[40vh] min-h-[250px] max-h-[340px] flex flex-col justify-end pb-5 max-w-2xl">
+          {featuredItem ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-cyan-300 tabular-nums">
+                <span className="px-2 py-0.5 rounded bg-cyan-400/15 border border-cyan-400/40 font-semibold">
+                  {featuredItem.type.toUpperCase()}
+                </span>
+                <span>{featuredItem.year}</span>
+                {featuredItem.rating > 0 && <span>· {featuredItem.rating.toFixed(1)} / 10</span>}
+                {featuredItem.runtimeMin > 0 && <span>· {featuredItem.runtimeMin} min</span>}
+                {featuredItem.genres.slice(0, 2).length > 0 && (
+                  <span className="text-slate-300 font-sans">· {featuredItem.genres.slice(0, 2).join(', ')}</span>
+                )}
+              </div>
+
+              <h1 className="font-display text-3xl sm:text-5xl font-bold text-white leading-[1.06] line-clamp-2">
+                {featuredItem.title}
+              </h1>
+
+              {featuredItem.overview && (
+                <p className="text-sm sm:text-[15px] text-slate-300 line-clamp-2 leading-relaxed max-w-xl">
+                  {featuredItem.overview}
+                </p>
+              )}
+
+              {featuredProgress && featuredProgress.total > 0 && featuredProgress.watched > 0 && (
+                <div className="max-w-xs space-y-1">
+                  <div className="flex justify-between text-xs font-mono text-slate-300 tabular-nums">
+                    <span>{featuredProgress.watched} / {featuredProgress.total} eps watched</span>
+                    <span className="text-cyan-300">{featuredProgress.percent}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-cyan-400"
+                      style={{ width: `${featuredProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPlayItem(
+                      featuredItem,
+                      featuredState?.lastSeason || 1,
+                      featuredState?.lastEpisode || 1
+                    )
+                  }
+                  className="min-h-[48px] px-7 py-2.5 rounded-xl bg-white text-slate-950 font-semibold text-sm hover:bg-cyan-200 flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                  {featuredState?.status === 'watching' && featuredItem.type !== 'movie'
+                    ? `Resume S${featuredState.lastSeason || 1} E${featuredState.lastEpisode || 1}`
+                    : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenItem(featuredItem)}
+                  className="min-h-[48px] px-5 py-2.5 rounded-xl bg-[#162032]/90 border border-[#2A3B59] text-slate-100 font-medium text-sm hover:border-cyan-400 flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Info className="w-4 h-4" aria-hidden="true" />
+                  Details &amp; Guides
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleWatchlist(featuredItem)}
+                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-2 whitespace-nowrap ${
+                    inWatchlist
+                      ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
+                      : 'bg-[#111827]/85 border-[#2A3B59] text-slate-200 hover:border-cyan-400'
+                  }`}
+                >
+                  {inWatchlist ? <Check className="w-4 h-4" aria-hidden="true" /> : <Bookmark className="w-4 h-4" aria-hidden="true" />}
+                  {inWatchlist ? 'Saved' : 'Watchlist'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <h1 className="font-display text-3xl font-bold text-white">No titles in this shelf yet</h1>
+              <p className="text-sm text-slate-400">Pick another category from the left bar or save a few titles first.</p>
+            </div>
+          )}
+        </section>
+
+        {/* GPU-Composited Vertical Row Stack */}
+        <section className="relative flex-1 overflow-hidden pt-3" aria-label="TV catalog shelves">
+          <div
+            className="tv-track"
+            style={{ transform: `translate3d(0, -${verticalShiftPx}px, 0)` }}
+          >
+            {rows.map((row, rIdx) => {
+              const isRowActive = rIdx === focus.row;
+              const isPastRow = rIdx < focus.row;
+              const colIdx = isRowActive ? focus.col : focus.rowCols[rIdx] || 0;
+              const anchorCol = Math.max(0, colIdx - 1);
+              const shiftX = Math.max(0, anchorCol * TILE_STRIDE);
+
+              return (
+                <div
+                  key={row.id}
+                  style={{ height: `${ROW_HEIGHT}px` }}
+                  className={`transition-opacity duration-200 ${
+                    isPastRow ? 'opacity-0 pointer-events-none' : isRowActive ? 'opacity-100' : 'opacity-65'
+                  }`}
+                >
+                  <div className="flex items-baseline justify-between mb-3 pr-2">
+                    <h2 className="font-display text-lg font-semibold text-white tracking-tight">
+                      {row.title}
+                    </h2>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {row.items.length}
+                    </span>
+                  </div>
+
+                  <div className="overflow-visible pt-2 pb-4 pl-2">
+                    <div
+                      className="tv-track flex items-start"
+                      style={{
+                        gap: `${TILE_GAP}px`,
+                        transform: `translate3d(-${shiftX}px, 0, 0)`,
+                      }}
+                    >
+                      {row.items.map((item, cIdx) => {
+                        const isTileFocused = isRowActive && cIdx === focus.col;
+                        return (
+                          <TvPosterTile
+                            key={`${row.id}-${item.id}`}
+                            item={item}
+                            state={itemStates[item.id]}
+                            focused={isTileFocused}
+                            showProgress={row.showProgress}
+                            onHover={() =>
+                              setFocus((prev) =>
+                                prev.row === rIdx && prev.col === cIdx
+                                  ? prev
+                                  : { row: rIdx, col: cIdx, rowCols: { ...prev.rowCols, [rIdx]: cIdx } }
+                              )
+                            }
+                            onSelect={() => {
+                              if (isTileFocused) {
+                                onOpenItem(item);
+                              } else {
+                                setFocus((prev) => ({
+                                  row: rIdx,
+                                  col: cIdx,
+                                  rowCols: { ...prev.rowCols, [rIdx]: cIdx },
+                                }));
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Subtle Remote Hint Strip */}
+        <div className="shrink-0 h-9 flex items-center justify-between text-[11px] text-slate-500 border-t border-white/5">
+          <span>Arrows / D-pad to glide · Enter to open · Space to play · Esc to exit</span>
+          <button
+            type="button"
+            onClick={onExitTvMode}
+            className="text-slate-400 hover:text-cyan-300 font-medium"
+          >
+            Exit TV Mode
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut } from 'lucide-react';
+import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut, Tv } from 'lucide-react';
 import { verifyPin } from '../utils/backup';
 import type { Profile } from '../types';
 
@@ -10,6 +10,8 @@ interface ProfileRoomModalProps {
   activeRoomId: string;
   activeProfile: Profile;
   signedInEmail?: string | null;
+  tvMode?: boolean;
+  onToggleTvMode?: () => void;
   onClose: () => void;
   onSwitchProfile: (profileId: string) => void;
   onCreateProfile: (data: { name: string; avatarGlyph: string; avatarColor: string; pin: string }) => void;
@@ -25,6 +27,8 @@ export function ProfileRoomModal({
   activeRoomId,
   activeProfile,
   signedInEmail,
+  tvMode = false,
+  onToggleTvMode,
   onClose,
   onSwitchProfile,
   onCreateProfile,
@@ -249,6 +253,23 @@ export function ProfileRoomModal({
               {activeProfile.audioCuesEnabled ? <Volume2 className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> : <VolumeX className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />}
               Focus audio: {activeProfile.audioCuesEnabled ? 'On' : 'Off'}
             </button>
+            {onToggleTvMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleTvMode();
+                  onClose();
+                }}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${
+                  tvMode
+                    ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
+                    : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-cyan-400'
+                }`}
+              >
+                <Tv className="w-3.5 h-3.5" aria-hidden="true" />
+                TV Mode: {tvMode ? 'On' : 'Off'}
+              </button>
+            )}
           </div>
         </section>
 

@@ -136,7 +136,7 @@ service cloud.firestore {
           'itemId', 'roomId', 'profileId', 'ownerUid', 'title', 'type', 'year', 'runtimeMin',
           'genres', 'posterUrl', 'ratingAvg', 'tmdbId', 'imdbId', 'status', 'priority',
           'vibeTags', 'rating', 'loved', 'reactionMood', 'notes', 'episodeNotes',
-          'watchedEpisodes', 'lastSeason', 'lastEpisode', 'lastSourceId', 'completedAt',
+          'watchedEpisodes', 'totalEpisodes', 'lastSeason', 'lastEpisode', 'lastSourceId', 'completedAt',
           'createdAt', 'updatedAt'
         ]) &&
         data.itemId == itemId &&
@@ -164,6 +164,7 @@ service cloud.firestore {
         isOptionalStringBounded(data, 'notes', 4000) &&
         (!('episodeNotes' in data) || (data.episodeNotes is map && data.episodeNotes.size() <= 300)) &&
         (!('watchedEpisodes' in data) || (data.watchedEpisodes is map && data.watchedEpisodes.size() <= 500)) &&
+        isOptionalNumberBounded(data, 'totalEpisodes', 0, 5000) &&
         isOptionalNumberBounded(data, 'lastSeason', 0, 200) &&
         isOptionalNumberBounded(data, 'lastEpisode', 0, 2000) &&
         isOptionalStringBounded(data, 'lastSourceId', 64) &&
@@ -329,7 +330,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'type', 'year', 'runtimeMin', 'genres', 'posterUrl', 'ratingAvg',
               'tmdbId', 'imdbId', 'status', 'priority', 'vibeTags', 'rating', 'loved',
-              'reactionMood', 'notes', 'episodeNotes', 'watchedEpisodes', 'lastSeason',
+              'reactionMood', 'notes', 'episodeNotes', 'watchedEpisodes', 'totalEpisodes', 'lastSeason',
               'lastEpisode', 'lastSourceId', 'completedAt', 'updatedAt'
             ]);
           allow delete: if isVerified() && isValidId(roomId) && isValidId(profileId) && isValidId(itemId) && isRoomMember(roomId);

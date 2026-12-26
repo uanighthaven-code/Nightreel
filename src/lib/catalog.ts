@@ -58,6 +58,27 @@ export async function fetchUpcomingSchedule(): Promise<ScheduleEntry[]> {
   }
 }
 
+export async function fetchCollection(collectionId: string): Promise<{
+  id: string;
+  name: string;
+  parts: MediaItem[];
+} | null> {
+  if (!collectionId || !/^\d+$/.test(collectionId)) return null;
+  try {
+    const res = await fetch(`/api/catalog/collection?id=${encodeURIComponent(collectionId)}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { id?: string; name?: string; parts?: MediaItem[] };
+    if (!Array.isArray(data.parts)) return null;
+    return {
+      id: data.id || collectionId,
+      name: data.name || 'Collection',
+      parts: data.parts,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function customEntryToMediaItem(entry: CustomEntry): MediaItem {
   return {
     id: entry.id,

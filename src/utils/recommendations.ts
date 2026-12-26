@@ -229,3 +229,130 @@ export function filterTonightPickCandidates(
     return true;
   });
 }
+
+export type VibeShiftMode = 'faster' | 'darker' | 'feel-good';
+
+export interface SimilarVibeMatch {
+  item: MediaItem;
+  reason: string;
+}
+
+const DARK_GENRES = new Set(['horror', 'thriller', 'crime', 'mystery', 'war', 'war & politics', 'drama']);
+const DARK_KEYWORDS = /\b(dark|murder|killer|blood|haunt|curse|brutal|survival|dystopia|corrupt|secret|revenge|demon|hell|nightmare|dead|death|war|crime|psycho|sinister|grim|noir|trap)\b/i;
+
+const FEEL_GOOD_GENRES = new Set(['comedy', 'family', 'romance', 'music', 'adventure', 'animation']);
+const FEEL_GOOD_KEYWORDS = /\b(love|friend|laugh|joy|dream|hope|family|warm|heart|magic|holiday|wedding|music|fun|adventure|kind|together|home|smile|celebrat|comedy|uplift|whims)\b/i;
+
+const FAST_GENRES = new Set(['action', 'action & adventure', 'thriller', 'sci-fi', 'horror']);
+const FAST_KEYWORDS = /\b(chase|heist|race|mission|escape|battle|fight|fast|explos|agent|assassin|war|survive|rescue|attack|rush|adrenaline|high-stakes|thrill)\b/i;
+
+export function findSimilarVibeTitles(
+  target: MediaItem,
+  mode: VibeShiftMode,
+  catalog: MediaItem[],
+  limit = 4
+): SimilarVibeMatch[] {
+  const targetGenres = new Set(target.genres.map((g) => g.toLowerCase()));
+  const targetFk = franchiseKey(target.title);
+  const targetRuntime = target.runtimeMin || (target.type === 'movie' ? 115 : target.type === 'anime' ? 24 : 45);
+
+  const scored = catalog
+    .filter((c) => c.id !== target.id && franchiseKey(c.title) !== targetFk)
+    .map((c) => {
+      const cGenres = c.genres.map((g) => g.toLowerCase());
+      const sharedGenre = c.genres.find((g) => targetGenres.has(g.toLowerCase()));
+      const hay = `${c.title} ${c.overview} ${c.genres.join(' ')}`;
+      const cRuntime = c.runtimeMin || (c.type === 'movie' ? 115 : c.type === 'anime' ? 24 : 45);
+
+      let score = (c.rating || 6.5) * 0.35;
+      if (sharedGenre) score += 2.2;
+      if (c.type === target.type) score += 0.6;
+
+      let reason = sharedGenre ? `Shared ${sharedGenre} edge` : `Rated ${(c.rating || 7).toFixed(1)}/10`;
+
+      if (mode === 'faster') {
+        const fastGenreHits = cGenres.filter((g) => FAST_GENRES.has(g)).length;
+        const kwHit = FAST_KEYWORDS.test(hay);
+        if (fastGenreHits > 0) score += fastGenreHits * 1.9;
+        if (kwHit) score += 1.6;
+        if (c.type === target.type && cRuntime > 0 && cRuntime < targetRuntime) {
+          score += Math.min(2.2, (targetRuntime - cRuntime) / 18);
+          reason = `Tighter ${cRuntime} min ${sharedGenre ? `${sharedGenre} ` : ''}pace`;
+        } else if (fastGenreHits > 0) {
+          reason = `Higher-energy ${c.genres.find((g) => FAST_GENRES.has(g.toLowerCase())) || 'action'} momentum`;
+        } else if (kwHit) {
+          reason = 'Brisk, high-stakes storyline';
+        }
+      } else if (mode === 'darker') {
+        const darkGenreHits = cGenres.filter((g) => DARK_GENRES.has(g)).length;
+        const kwHit = DARK_KEYWORDS.test(hay);
+        if (darkGenreHits > 0) score += darkGenreHits * 2.1;
+        if (kwHit) score += 1.8;
+        if (cGenres.includes('comedy') || cGenres.includes('family')) score -= 2.2;
+        if (darkGenreHits > 0) {
+          reason = `Darker ${c.genres.find((g) => DARK_GENRES.has(g.toLowerCase())) || 'dramatic'} tone`;
+        } else if (kwHit) {
+          reason = 'Grittier stakes and atmosphere';
+        }
+      } else {
+        const lightGenreHits = cGenres.filter((g) => FEEL_GOOD_GENRES.has(g)).length;
+        const kwHit = FEEL_GOOD_KEYWORDS.test(hay);
+        if (lightGenreHits > 0) score += lightGenreHits * 2.1;
+        if (kwHit) score += 1.8;
+        if (cGenres.includes('horror') || cGenres.includes('war')) score -= 2.5;
+        if (lightGenreHits > 0) {
+          reason = `Brighter ${c.genres.find((g) => FEEL_GOOD_GENRES.has(g.toLowerCase())) || 'feel-good'} energy`;
+        } else if (kwHit) {
+          reason = 'Warm, uplifting vibe';
+        }
+      }
+
+      return { item: c, score, reason };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const unique: SimilarVibeMatch[] = [];
+  const seenFk = new Set<string>();
+  for (const row of scored) {
+    if (unique.length >= limit) break;
+    const fk = franchiseKey(row.item.title);
+    if (seenFk.has(fk)) continue;
+    seenFk.add(fk);
+    unique.push({ item: row.item, reason: row.reason });
+  }
+  return unique;
+}
+
+export interface FranchiseGroup {
+  key: string;
+  label: string;
+  items: MediaItem[];
+}
+
+export function groupCatalogFranchises(catalog: MediaItem[]): FranchiseGroup[] {
+  const buckets = new Map<string, { label: string; items: MediaItem[] }>();
+  for (const item of catalog) {
+    const key = item.collectionId ? `col-${item.collectionId}` : `fk-${franchiseKey(item.title)}`;
+    if (!key || key === 'fk-') continue;
+    const existing = buckets.get(key);
+    const label = item.collectionName
+      ? item.collectionName.replace(/\s+Collection$/i, '')
+      : item.title.replace(/[:\-–—].*$/, '').trim();
+    if (existing) {
+      if (!existing.items.some((i) => i.id === item.id)) {
+        existing.items.push(item);
+      }
+    } else {
+      buckets.set(key, { label: label || item.title, items: [item] });
+    }
+  }
+  return Array.from(buckets.entries())
+    .filter(([, g]) => g.items.length >= 2)
+    .map(([key, g]) => ({
+      key,
+      label: g.label,
+      items: g.items.sort((a, b) => (a.year || 9999) - (b.year || 9999)),
+    }))
+    .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
+}
+

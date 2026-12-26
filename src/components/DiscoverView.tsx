@@ -1,5 +1,8 @@
-import { Search, Plus, X, Gem, Shuffle } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Search, Plus, X, Gem, Shuffle, Layers, Check } from 'lucide-react';
 import { MediaCard } from './MediaCard';
+import { MediaPoster } from './MediaPoster';
+import { groupCatalogFranchises } from '../utils/recommendations';
 import type { DiscoverFilterState } from '../utils/filters';
 import type { EraFilter, MediaItem, MediaType, ProfileItemState } from '../types';
 
@@ -48,6 +51,9 @@ export function DiscoverView({
   onOpenAddCustom,
   onOpenTonightPick,
 }: DiscoverViewProps) {
+  const [showFranchises, setShowFranchises] = useState(false);
+  const franchiseGroups = useMemo(() => groupCatalogFranchises(items), [items]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -174,6 +180,19 @@ export function DiscoverView({
             Hidden gems
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowFranchises((prev) => !prev)}
+            className={`min-h-[40px] px-3.5 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 whitespace-nowrap ${
+              showFranchises
+                ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                : 'bg-[#0A0F1A] border-[#1F2D45] text-slate-300 hover:border-slate-500'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            Franchises
+          </button>
+
           {filters.creditQuery && (
             <button
               type="button"
@@ -187,13 +206,66 @@ export function DiscoverView({
         </div>
       </div>
 
-      {/* Results Grid */}
+      {/* Results Grid or Franchises View */}
       {loading || searching ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
           {Array.from({ length: 10 }).map((_, idx) => (
             <div key={idx} className="aspect-[2/3] rounded-xl bg-[#111827] border border-[#1F2D45] animate-pulse" />
           ))}
         </div>
+      ) : showFranchises ? (
+        franchiseGroups.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-[#111827] border border-[#1F2D45] text-center space-y-2">
+            <p className="text-base font-medium text-white">No multi-part franchises in this view yet</p>
+            <p className="text-sm text-slate-400">
+              Search a saga like &ldquo;Dune&rdquo; or &ldquo;Avatar&rdquo;, or open any movie detail modal to load its full TMDB collection watch order.
+            </p>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {franchiseGroups.map((group) => {
+              const seenCount = group.items.filter((i) => itemStates[i.id]?.status === 'completed').length;
+              return (
+                <div
+                  key={group.key}
+                  className="p-4 rounded-2xl bg-[#111827] border border-[#1F2D45] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-display text-lg font-semibold text-white truncate">{group.label}</h2>
+                    <span className="font-mono text-xs text-emerald-300 tabular-nums shrink-0">
+                      {seenCount}/{group.items.length} watched
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {group.items.map((part, idx) => {
+                      const done = itemStates[part.id]?.status === 'completed';
+                      return (
+                        <button
+                          key={part.id}
+                          type="button"
+                          onClick={() => onOpenItem(part)}
+                          className="w-full flex items-center gap-3 p-2 rounded-xl bg-[#0A0F1A] border border-[#1F2D45] hover:border-cyan-400/70 text-left"
+                        >
+                          <div className="w-10 shrink-0">
+                            <MediaPoster src={part.posterUrl} alt={part.title} type={part.type} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-slate-100 truncate">
+                              <span className="font-mono text-xs text-slate-500 mr-1.5">{idx + 1}.</span>
+                              {part.title}
+                            </p>
+                            <p className="text-xs text-slate-400 font-mono tabular-nums">{part.year}</p>
+                          </div>
+                          {done && <Check className="w-4 h-4 text-emerald-400 shrink-0 mr-1" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : items.length === 0 ? (
         <div className="p-10 rounded-2xl bg-[#111827] border border-[#1F2D45] text-center space-y-3">
           <p className="text-base font-medium text-white">No titles match these filters</p>
@@ -235,3 +307,4 @@ export function DiscoverView({
     </div>
   );
 }
+

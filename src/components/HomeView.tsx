@@ -1,7 +1,7 @@
-import { Play, RefreshCw, Shuffle, BarChart3, Clock } from 'lucide-react';
+import { Play, RefreshCw, Shuffle, BarChart3, Clock, BookOpen } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
 import { MediaCard } from './MediaCard';
-import { formatTimestamp } from '../utils/stats';
+import { computeEpisodeProgress, formatTimestamp } from '../utils/stats';
 import type { WatchStats } from '../utils/stats';
 import type { Recommendation } from '../utils/recommendations';
 import type { MediaItem, NavTab, Profile, ProfileItemState } from '../types';
@@ -18,6 +18,7 @@ interface HomeViewProps {
   onPlayItem: (item: MediaItem, season?: number, episode?: number) => void;
   onRefreshForYou: () => void;
   onOpenTonightPick: () => void;
+  onOpenJournal?: () => void;
   onNavigate: (tab: NavTab) => void;
 }
 
@@ -33,6 +34,7 @@ export function HomeView({
   onPlayItem,
   onRefreshForYou,
   onOpenTonightPick,
+  onOpenJournal,
   onNavigate,
 }: HomeViewProps) {
   const continueItems = Object.values(itemStates)
@@ -134,7 +136,10 @@ export function HomeView({
         <div>
           <p className="text-xs text-slate-400">Watch streak</p>
           <p className="font-mono text-2xl font-semibold text-white tabular-nums mt-1">
-            {stats.currentStreak} <span className="text-xs font-sans font-normal text-slate-400">days</span>
+            {stats.currentStreak}{' '}
+            <span className="text-xs font-sans font-normal text-slate-400">
+              {stats.currentStreak === 1 ? 'day' : 'days'}
+            </span>
           </p>
         </div>
         <div>
@@ -149,7 +154,7 @@ export function HomeView({
           <p className="text-xs text-slate-400">In watchlist</p>
           <p className="font-mono text-2xl font-semibold text-white tabular-nums mt-1">{stats.watchlistCount}</p>
         </div>
-        <div className="col-span-2 lg:col-span-1 flex lg:justify-end items-center">
+        <div className="col-span-2 lg:col-span-1 flex flex-wrap lg:flex-col lg:items-end justify-start lg:justify-center gap-2">
           <button
             type="button"
             onClick={() => onNavigate('recap')}
@@ -158,18 +163,31 @@ export function HomeView({
             <BarChart3 className="w-4 h-4" aria-hidden="true" />
             Year in Review
           </button>
+          {onOpenJournal && (
+            <button
+              type="button"
+              onClick={onOpenJournal}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-emerald-400/70 text-xs font-medium text-emerald-300 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              Watch Journal
+            </button>
+          )}
         </div>
       </section>
 
-      {/* Continue Watching */}
+      {/* Up Next Queue */}
       {continueItems.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h2 className="font-display text-xl font-semibold text-white">Continue Watching</h2>
+            <div className="space-y-0.5">
+              <h2 className="font-display text-xl font-semibold text-white">Up Next</h2>
+              <p className="text-xs text-slate-400">Sorted by most recently watched — ready for Magic Remote resume.</p>
+            </div>
             <button
               type="button"
               onClick={() => onNavigate('watchlist')}
-              className="text-sm text-cyan-300 hover:text-cyan-200 whitespace-nowrap"
+              className="min-h-[40px] text-sm text-cyan-300 hover:text-cyan-200 whitespace-nowrap"
             >
               View full list
             </button>
@@ -179,10 +197,11 @@ export function HomeView({
               const media = findMedia(st);
               const epKey = `${st.lastSeason || 1}-${st.lastEpisode || 1}`;
               const bookmark = st.episodeNotes?.[epKey]?.timestampSec;
+              const progress = computeEpisodeProgress(st, media);
               return (
                 <div
                   key={st.itemId}
-                  className="flex gap-3 p-3 rounded-xl bg-[#111827] border border-[#1F2D45]"
+                  className="flex gap-3.5 p-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/50"
                 >
                   <button
                     type="button"
@@ -192,8 +211,8 @@ export function HomeView({
                   >
                     <MediaPoster src={st.posterUrl} alt={st.title} type={st.type} />
                   </button>
-                  <div className="flex flex-col justify-between min-w-0 flex-1 py-0.5">
-                    <div className="space-y-1">
+                  <div className="flex flex-col justify-between min-w-0 flex-1 py-0.5 gap-2">
+                    <div className="space-y-1.5">
                       <button
                         type="button"
                         onClick={() => onOpenItem(media)}
@@ -205,14 +224,28 @@ export function HomeView({
                         {st.type !== 'movie' ? `S${st.lastSeason || 1} E${st.lastEpisode || 1}` : 'Movie'}
                         {bookmark ? ` · ${formatTimestamp(bookmark)}` : ''}
                       </p>
+                      {progress && progress.total > 0 && (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+                            <span>{progress.watched} / {progress.total} eps</span>
+                            <span className="text-cyan-300">{progress.percent}%</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[#0A0F1A] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-cyan-400"
+                              style={{ width: `${progress.percent}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 pt-2">
+                    <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => onPlayItem(media, st.lastSeason || 1, st.lastEpisode || 1)}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs hover:bg-cyan-300 flex items-center gap-1.5 whitespace-nowrap"
+                        className="min-h-[44px] px-4 py-2 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs hover:bg-cyan-300 flex items-center gap-1.5 whitespace-nowrap"
                       >
-                        <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                        <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                         Resume
                       </button>
                       {st.lastSourceId && (

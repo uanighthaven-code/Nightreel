@@ -218,3 +218,151 @@ export function compareProfiles(
     onlyB: onlyB.sort(byPriority),
   };
 }
+
+export interface EpisodeProgress {
+  watched: number;
+  total: number;
+  percent: number;
+}
+
+export function computeEpisodeProgress(
+  state?: ProfileItemState,
+  item?: { type: string; totalEpisodes?: number; episodes?: Array<unknown> }
+): EpisodeProgress | null {
+  const mediaType = item?.type || state?.type;
+  if (!mediaType || mediaType === 'movie') return null;
+
+  const watched = Object.values(state?.watchedEpisodes || {}).filter(Boolean).length;
+  const knownTotal = item?.totalEpisodes || item?.episodes?.length || state?.totalEpisodes || 0;
+  if (watched === 0 && knownTotal === 0) return null;
+
+  const total = state?.status === 'completed' && knownTotal > 0
+    ? knownTotal
+    : Math.max(knownTotal, watched);
+  const effectiveWatched = state?.status === 'completed' && total > 0 ? total : watched;
+  const percent = total > 0 ? Math.min(100, Math.round((effectiveWatched / total) * 100)) : 0;
+
+  return { watched: effectiveWatched, total, percent };
+}
+
+export function formatDurationMinutes(minutes: number): string {
+  const safe = Math.max(0, Math.round(minutes));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+export interface BingeMath {
+  totalEpisodes: number;
+  watchedEpisodes: number;
+  remainingEpisodes: number;
+  avgRuntimeMin: number;
+  remainingMinutes: number;
+  formattedTotal: string;
+  daysAtPace: (epsPerDay: number) => number;
+}
+
+export function computeBingeMath(
+  item: { type: string; runtimeMin: number; totalEpisodes?: number; episodes?: Array<{ runtimeMin?: number }> },
+  state?: ProfileItemState
+): BingeMath | null {
+  if (item.type === 'movie') return null;
+  const epList = item.episodes || [];
+  const watched = Object.values(state?.watchedEpisodes || {}).filter(Boolean).length;
+  const totalEpisodes = item.totalEpisodes || epList.length || state?.totalEpisodes || 0;
+  if (totalEpisodes <= 0) return null;
+
+  const avgRuntimeMin =
+    epList.length > 0
+      ? Math.round(
+          epList.reduce((sum, ep) => sum + (ep.runtimeMin || item.runtimeMin || (item.type === 'anime' ? 24 : 45)), 0) /
+            epList.length
+        )
+      : item.runtimeMin || (item.type === 'anime' ? 24 : 45);
+
+  const remainingEpisodes = Math.max(0, state?.status === 'completed' ? 0 : totalEpisodes - watched);
+  const remainingMinutes = remainingEpisodes * avgRuntimeMin;
+
+  return {
+    totalEpisodes,
+    watchedEpisodes: Math.min(totalEpisodes, watched),
+    remainingEpisodes,
+    avgRuntimeMin,
+    remainingMinutes,
+    formattedTotal: formatDurationMinutes(remainingMinutes),
+    daysAtPace: (epsPerDay: number) =>
+      remainingEpisodes === 0 || epsPerDay <= 0 ? 0 : Math.ceil(remainingEpisodes / epsPerDay),
+  };
+}
+
+export interface JournalEntry {
+  itemId: string;
+  title: string;
+  type: 'movie' | 'tv' | 'anime';
+  episodeLabel?: string;
+  mood?: string;
+  note?: string;
+  rating?: number;
+}
+
+export interface JournalDay {
+  date: string;
+  day: number;
+  entries: JournalEntry[];
+}
+
+export function buildMonthlyJournal(
+  itemsMap: Record<string, ProfileItemState>,
+  year: number,
+  monthIndex: number
+): JournalDay[] {
+  const monthStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const dayBuckets = new Map<string, JournalEntry[]>();
+
+  const pushEntry = (isoDate: string, entry: JournalEntry) => {
+    const dayKey = isoDate.slice(0, 10);
+    if (!dayKey.startsWith(monthStr)) return;
+    const list = dayBuckets.get(dayKey) || [];
+    list.push(entry);
+    dayBuckets.set(dayKey, list);
+  };
+
+  for (const state of Object.values(itemsMap)) {
+    if (state.completedAt) {
+      pushEntry(state.completedAt, {
+        itemId: state.itemId,
+        title: state.title,
+        type: state.type,
+        mood: state.reactionMood,
+        note: state.notes?.trim() ? state.notes.trim().split('\n')[0] : undefined,
+        rating: state.rating,
+      });
+    }
+
+    for (const [epKey, epMeta] of Object.entries(state.episodeNotes || {})) {
+      if (!epMeta?.updatedAt) continue;
+      const [s, e] = epKey.split('-');
+      const hasNote = Boolean(epMeta.note?.trim());
+      if (!hasNote && !epMeta.timestampSec) continue;
+      pushEntry(epMeta.updatedAt, {
+        itemId: state.itemId,
+        title: state.title,
+        type: state.type,
+        episodeLabel: s && e ? `S${s} E${e}` : undefined,
+        mood: state.reactionMood,
+        note: hasNote ? epMeta.note.trim() : undefined,
+      });
+    }
+  }
+
+  return Array.from(dayBuckets.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, entries]) => ({
+      date,
+      day: Number(date.slice(8, 10)),
+      entries,
+    }));
+}
+

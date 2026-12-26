@@ -707,6 +707,12 @@ app.get('/api/catalog/details', async (req: Request, res: Response) => {
         videos?: {
           results?: Array<{ site: string; type: string; key: string }>;
         };
+        belongs_to_collection?: {
+          id: number;
+          name: string;
+          poster_path?: string;
+          backdrop_path?: string;
+        } | null;
       }
     >(
       `https://api.themoviedb.org/3/${isTv ? 'tv' : 'movie'}/${encodeURIComponent(rawId)}?api_key=${encodeURIComponent(TMDB_KEY)}&append_to_response=${appendParts}`
@@ -777,6 +783,8 @@ app.get('/api/catalog/details', async (req: Request, res: Response) => {
       totalSeasons: data.number_of_seasons,
       totalEpisodes: data.number_of_episodes,
       episodes: episodes.length > 0 ? episodes : undefined,
+      collectionId: data.belongs_to_collection ? String(data.belongs_to_collection.id) : undefined,
+      collectionName: data.belongs_to_collection?.name || undefined,
       sourceProvider: 'tmdb',
     };
     setCached(cacheKey, enriched);
@@ -793,6 +801,49 @@ app.get('/api/catalog/details', async (req: Request, res: Response) => {
   }
 
   return res.status(404).json({ error: 'Details not available for this entry' });
+});
+
+app.get('/api/catalog/collection', async (req: Request, res: Response) => {
+  const id = String(req.query.id || '').trim();
+  if (!id || !/^\d+$/.test(id)) {
+    return res.status(400).json({ error: 'Valid numeric collection id required' });
+  }
+  if (!TMDB_KEY) {
+    return res.status(404).json({ error: 'TMDB not configured' });
+  }
+
+  const cacheKey = `collection:${id}`;
+  const cached = getCached<{ id: string; name: string; parts: MediaItem[] }>(cacheKey);
+  if (cached) return res.json(cached);
+
+  const data = await fetchJson<{
+    id: number;
+    name?: string;
+    parts?: Array<NonNullable<TmdbListResult['results']>[number]>;
+  }>(`https://api.themoviedb.org/3/collection/${encodeURIComponent(id)}?api_key=${encodeURIComponent(TMDB_KEY)}`);
+
+  if (!data || !Array.isArray(data.parts)) {
+    return res.status(404).json({ error: 'Collection not found' });
+  }
+
+  const parts = data.parts
+    .map((p) => {
+      const mapped = mapTmdbItem({ ...p, media_type: 'movie' }, 'movie');
+      return {
+        ...mapped,
+        collectionId: String(data.id),
+        collectionName: data.name || undefined,
+      };
+    })
+    .sort((a, b) => (a.year || 9999) - (b.year || 9999));
+
+  const payload = {
+    id: String(data.id),
+    name: data.name || 'Collection',
+    parts,
+  };
+  setCached(cacheKey, payload);
+  return res.json(payload);
 });
 
 app.get('/api/catalog/schedule', async (_req: Request, res: Response) => {
