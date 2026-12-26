@@ -48,12 +48,14 @@ import { RecapView } from './components/RecapView';
 import { TitleDetailModal } from './components/TitleDetailModal';
 import { PlayerStage } from './components/PlayerStage';
 import { TvPlayer } from './components/TvPlayer';
+import { RemotePlayer } from './components/RemotePlayer';
 import { TonightPickModal } from './components/TonightPickModal';
 import { CustomEntryModal } from './components/CustomEntryModal';
 import { ProfileRoomModal } from './components/ProfileRoomModal';
 import { BackupQrModal } from './components/BackupQrModal';
 import { UndoToast } from './components/UndoToast';
 import { TvModeView } from './components/TvModeView';
+import { StartupPrompt } from './components/StartupPrompt';
 import type {
   Collection,
   CustomEntry,
@@ -89,7 +91,7 @@ export default function App() {
   const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [playingSession, setPlayingSession] = useState<{ item: MediaItem; season: number; episode: number } | null>(null);
-  const [useFullPlayer, setUseFullPlayer] = useState(false);
+  const [playerKind, setPlayerKind] = useState<'remote' | 'multi' | 'full'>('remote');
   const [showTonightPick, setShowTonightPick] = useState(false);
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -108,6 +110,15 @@ export default function App() {
       );
     } catch {
       return false;
+    }
+  });
+  const [showStartupPrompt, setShowStartupPrompt] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tv') === '1' || params.get('tv') === '0') return false;
+      return window.localStorage.getItem('nightreel_mode_remembered') !== '1';
+    } catch {
+      return true;
     }
   });
   const [undoQueue, setUndoQueue] = useState<UndoEntry[]>([]);
@@ -171,6 +182,18 @@ export default function App() {
                 activeProfileId: prev.activeProfileId || mergedProfiles[0]?.id || null,
               };
             });
+          } else {
+            // Cloud has no rooms yet: push local family room + 4 preset profiles to Firestore
+            const localNow = loadLocalStore();
+            const roomToSync = localNow.rooms.find((r) => r.id === localNow.activeRoomId) || localNow.rooms[0];
+            if (roomToSync) {
+              const ownedRoom = { ...roomToSync, ownerUid: u.uid };
+              await syncCreateRoom(ownedRoom).catch(() => {});
+              const roomProfs = localNow.profiles.filter((p) => p.roomId === roomToSync.id);
+              for (const prof of roomProfs) {
+                await syncProfile(prof, true).catch(() => {});
+              }
+            }
           }
         } catch {
           // Offline or no cloud rooms yet
@@ -360,6 +383,7 @@ export default function App() {
   }, [playingSession]);
 
   const anyOverlayOpen = Boolean(
+    showStartupPrompt ||
     playingSession ||
     selectedItem ||
     showTonightPick ||
@@ -368,16 +392,16 @@ export default function App() {
     showBackupModal
   );
 
-  const isTvPlayerOpen = Boolean(playingSession && tvMode && !useFullPlayer);
+  const isCustomRemotePlayerOpen = Boolean(playingSession && tvMode && playerKind !== 'full');
 
-  // Xbox Series S / Gamepad D-pad spatial focus navigation (yields to TV Mode & TvPlayer's own deterministic engines)
+  // Xbox Series S / Gamepad D-pad spatial focus navigation (yields to TV Mode & remote players' own deterministic engines)
   useGamepadNav({
-    enabled: Boolean(activeProfile) && (!tvMode || (anyOverlayOpen && !isTvPlayerOpen)),
+    enabled: Boolean(activeProfile) && !showStartupPrompt && (!tvMode || (anyOverlayOpen && !isCustomRemotePlayerOpen)),
     audioCuesEnabled: Boolean(activeProfile?.audioCuesEnabled),
     onBack: () => {
       if (playingSession) {
         setPlayingSession(null);
-        setUseFullPlayer(false);
+        setPlayerKind('remote');
       } else if (selectedItem) setSelectedItem(null);
       else if (showTonightPick) setShowTonightPick(false);
       else if (showAddCustom) setShowAddCustom(false);
@@ -566,7 +590,7 @@ export default function App() {
   const handlePlayItem = (item: MediaItem, season = 1, episode = 1) => {
     setSelectedItem(null);
     setShowTonightPick(false);
-    setUseFullPlayer(false);
+    setPlayerKind(tvMode ? 'remote' : 'full');
     setPlayingSession({ item, season, episode });
   };
 
@@ -757,6 +781,30 @@ export default function App() {
         onSignInGoogle={handleSignInGoogle}
         signedInEmail={user?.email}
         authBusy={authBusy}
+      />
+    );
+  }
+
+  if (showStartupPrompt) {
+    return (
+      <StartupPrompt
+        profiles={roomProfiles}
+        selectedProfileId={activeProfile.id}
+        signedInEmail={user?.email}
+        onSelectProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
+        onLaunch={(useTv, remember) => {
+          setTvMode(useTv);
+          try {
+            window.localStorage.setItem('nightreel_tv_mode', useTv ? '1' : '0');
+            if (remember) {
+              window.localStorage.setItem('nightreel_mode_remembered', '1');
+            }
+          } catch {
+            // ignore storage errors
+          }
+          setShowStartupPrompt(false);
+        }}
+        onSignInGoogle={handleSignInGoogle}
       />
     );
   }
@@ -1058,8 +1106,8 @@ export default function App() {
         />
       )}
 
-      {playingSession && tvMode && !useFullPlayer && (
-        <TvPlayer
+      {playingSession && tvMode && playerKind === 'remote' && (
+        <RemotePlayer
           item={playingSession.item}
           initialSeason={playingSession.season}
           initialEpisode={playingSession.episode}
@@ -1069,9 +1117,10 @@ export default function App() {
           sourceSettings={activeSourceSettings}
           onClose={() => {
             setPlayingSession(null);
-            setUseFullPlayer(false);
+            setPlayerKind('remote');
           }}
-          onOpenFullControls={() => setUseFullPlayer(true)}
+          onSwitchMultiServer={() => setPlayerKind('multi')}
+          onOpenFullControls={() => setPlayerKind('full')}
           onRecordPlayback={handleRecordPlayback}
           onMarkEpisodeComplete={(item, s, e) => {
             const existing = activeItemStates[item.id];
@@ -1096,7 +1145,45 @@ export default function App() {
         />
       )}
 
-      {playingSession && (!tvMode || useFullPlayer) && (
+      {playingSession && tvMode && playerKind === 'multi' && (
+        <TvPlayer
+          item={playingSession.item}
+          initialSeason={playingSession.season}
+          initialEpisode={playingSession.episode}
+          profile={activeProfile}
+          room={activeRoom}
+          itemState={activeItemStates[playingSession.item.id]}
+          sourceSettings={activeSourceSettings}
+          onClose={() => {
+            setPlayingSession(null);
+            setPlayerKind('remote');
+          }}
+          onOpenFullControls={() => setPlayerKind('full')}
+          onRecordPlayback={handleRecordPlayback}
+          onMarkEpisodeComplete={(item, s, e) => {
+            const existing = activeItemStates[item.id];
+            const epKey = `${s}-${e}`;
+            upsertItemState(item, {
+              status: item.type === 'movie' ? 'completed' : 'watching',
+              completedAt: item.type === 'movie' ? new Date().toISOString() : existing?.completedAt,
+              watchedEpisodes: { ...(existing?.watchedEpisodes || {}), [epKey]: true },
+              lastSeason: s,
+              lastEpisode: e,
+            });
+          }}
+          onSaveMoodCheckIn={(item, mood, rating) => {
+            upsertItemState(item, {
+              reactionMood: mood,
+              ...(rating ? { rating } : {}),
+              loved: mood === 'Loved it',
+            });
+            notify(`Saved mood check-in: ${mood}`);
+          }}
+          onCancelSyncTimer={handleCancelSyncTimer}
+        />
+      )}
+
+      {playingSession && (!tvMode || playerKind === 'full') && (
         <PlayerStage
           item={playingSession.item}
           initialSeason={playingSession.season}
@@ -1107,7 +1194,7 @@ export default function App() {
           sourceSettings={activeSourceSettings}
           onClose={() => {
             setPlayingSession(null);
-            setUseFullPlayer(false);
+            setPlayerKind('remote');
           }}
           onSaveSourceSettings={handleSaveSourceSettings}
           onRecordPlayback={handleRecordPlayback}

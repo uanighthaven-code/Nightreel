@@ -40,11 +40,13 @@ h1, h2, h3, .font-display {
   text-wrap: balance;
 }
 
-/* Crisp Xbox / TV D-pad focus rings */
-:focus-visible {
-  outline: 3px solid #22D3EE;
-  outline-offset: 2px;
-  border-radius: 0.5rem;
+@layer base {
+  /* Crisp Xbox / TV D-pad focus rings (yields cleanly to component focus:outline-none / focus:ring-* styles) */
+  :focus-visible {
+    outline: 3px solid #22D3EE;
+    outline-offset: 2px;
+    border-radius: 0.5rem;
+  }
 }
 
 button, a, select, input, textarea {

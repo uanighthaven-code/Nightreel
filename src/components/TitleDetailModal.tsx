@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Play,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
 import { fetchCollection } from '../lib/catalog';
+import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
 import {
   buildDoubleFeaturePairings,
   findSimilarVibeTitles,
@@ -78,10 +79,41 @@ export function TitleDetailModal({
   const [collectionData, setCollectionData] = useState<{ name: string; parts: MediaItem[] } | null>(null);
   const [collectionLoading, setCollectionLoading] = useState(false);
   const [franchiseOrder, setFranchiseOrder] = useState<'release' | 'latest'>('release');
+  const modalRef = useRef<HTMLDivElement>(null);
+  const watchBtnRef = useRef<HTMLButtonElement>(null);
+
+  useRemoteFocusTrap({
+    containerRef: modalRef,
+    active: true,
+    initialSelector: '[data-tv-primary="true"]',
+  });
 
   useEffect(() => {
     setNotesDraft(state?.notes || '');
   }, [item.id, state?.notes]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      watchBtnRef.current?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [item.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      onPlay(item, state?.lastSeason || 1, state?.lastEpisode || 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [item, state?.lastSeason, state?.lastEpisode, onPlay]);
 
   useEffect(() => {
     setVibeMode(null);
@@ -193,6 +225,7 @@ export function TitleDetailModal({
 
   return (
     <div
+      ref={modalRef}
       className="fixed inset-0 z-40 bg-black/80 flex items-start justify-center overflow-y-auto p-5 sm:p-8 lg:p-12"
       role="dialog"
       aria-modal="true"
@@ -203,7 +236,7 @@ export function TitleDetailModal({
           type="button"
           onClick={onClose}
           aria-label="Close title details"
-          className="absolute top-5 right-5 z-10 w-12 h-12 rounded-xl bg-[#0A0F1A]/90 border border-[#1F2D45] text-slate-100 hover:border-cyan-400 hover:bg-[#162032] flex items-center justify-center"
+          className="absolute top-5 right-5 z-10 w-12 h-12 rounded-xl bg-[#0A0F1A]/90 border border-[#1F2D45] text-slate-100 hover:border-cyan-400 hover:bg-[#162032] flex items-center justify-center cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322]"
         >
           <X className="w-6 h-6" aria-hidden="true" />
         </button>
@@ -242,11 +275,13 @@ export function TitleDetailModal({
               {/* Primary Actions */}
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
+                  ref={watchBtnRef}
                   type="button"
+                  data-tv-primary="true"
                   onClick={() => onPlay(item, state?.lastSeason || 1, state?.lastEpisode || 1)}
-                  className="min-h-[44px] px-5 py-2.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center gap-2"
+                  className="min-h-[54px] px-8 py-3.5 rounded-xl bg-cyan-400 text-slate-950 font-bold text-base hover:bg-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.28)] flex items-center gap-2.5 cursor-pointer transition-transform focus:outline-none focus:ring-[3px] focus:ring-white focus:ring-offset-2 focus:ring-offset-[#0D1322] focus:scale-[1.04]"
                 >
-                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                  <Play className="w-5 h-5 fill-current" aria-hidden="true" />
                   {state?.status === 'watching' && item.type !== 'movie'
                     ? `Watch S${state.lastSeason || 1} E${state.lastEpisode || 1}`
                     : 'Watch now'}
@@ -255,7 +290,7 @@ export function TitleDetailModal({
                 <button
                   type="button"
                   onClick={() => handleSetStatus(status === 'watchlist' ? 'watching' : 'watchlist')}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-lg border text-sm font-medium flex items-center gap-2 ${
+                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
                     status === 'watchlist' || status === 'watching'
                       ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-slate-500'
@@ -268,7 +303,7 @@ export function TitleDetailModal({
                 <button
                   type="button"
                   onClick={() => handleSetStatus('completed')}
-                  className={`min-h-[44px] px-4 py-2.5 rounded-lg border text-sm font-medium flex items-center gap-2 ${
+                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
                     status === 'completed'
                       ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-slate-500'
@@ -282,7 +317,7 @@ export function TitleDetailModal({
                   type="button"
                   onClick={() => onUpsertState(item, { loved: !state?.loved, status: status || 'completed' })}
                   aria-label={state?.loved ? 'Remove from loved' : 'Mark as loved'}
-                  className={`min-h-[44px] px-3.5 py-2.5 rounded-lg border flex items-center gap-1.5 text-sm ${
+                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border flex items-center gap-1.5 text-sm cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
                     state?.loved
                       ? 'bg-rose-500/15 border-rose-400 text-rose-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-300 hover:border-slate-500'
@@ -297,7 +332,7 @@ export function TitleDetailModal({
                     href={item.trailerUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[44px] px-4 py-2.5 rounded-lg bg-[#111827] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-cyan-400/70 flex items-center gap-1.5"
+                    className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#111827] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-cyan-400/70 flex items-center gap-1.5 focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322]"
                   >
                     <ExternalLink className="w-4 h-4" aria-hidden="true" />
                     Trailer
@@ -798,7 +833,7 @@ export function TitleDetailModal({
                           <button
                             type="button"
                             onClick={() => onPlay(item, ep.season, ep.episode)}
-                            className="min-h-[34px] px-3 rounded-md bg-cyan-400 text-slate-950 font-semibold text-xs hover:bg-cyan-300 flex items-center gap-1"
+                            className="min-h-[38px] px-3.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs hover:bg-cyan-300 flex items-center gap-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-[#111827]"
                           >
                             <Play className="w-3 h-3 fill-current" aria-hidden="true" />
                             Play

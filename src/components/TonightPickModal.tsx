@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Shuffle, X, Play, BookmarkPlus } from 'lucide-react';
 import { filterTonightPickCandidates } from '../utils/recommendations';
+import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
 import { MediaPoster } from './MediaPoster';
 import type { MediaItem, MediaType, ProfileItemState } from '../types';
 
@@ -26,6 +27,13 @@ export function TonightPickModal({
   const [spinning, setSpinning] = useState(false);
   const [picked, setPicked] = useState<MediaItem | null>(null);
   const [emptyMsg, setEmptyMsg] = useState('');
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useRemoteFocusTrap({
+    containerRef: modalRef,
+    active: true,
+    initialSelector: '[data-tv-primary="true"]',
+  });
 
   const spin = () => {
     const candidates = filterTonightPickCandidates(catalog, itemStates, {
@@ -56,6 +64,7 @@ export function TonightPickModal({
 
   return (
     <div
+      ref={modalRef}
       className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
@@ -128,9 +137,10 @@ export function TonightPickModal({
 
         <button
           type="button"
+          data-tv-primary="true"
           onClick={spin}
           disabled={spinning}
-          className="w-full min-h-[46px] px-5 py-2.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center justify-center gap-2 disabled:opacity-70"
+          className="w-full min-h-[48px] px-5 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center justify-center gap-2 disabled:opacity-70 cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-white focus:ring-offset-2 focus:ring-offset-[#0D1322]"
         >
           <Shuffle className="w-4 h-4" aria-hidden="true" />
           {spinning ? 'Picking…' : picked ? 'Spin again' : "Spin Tonight's Pick"}

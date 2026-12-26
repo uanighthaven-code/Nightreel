@@ -449,18 +449,23 @@ export function TvPlayer({
       const lower = e.key.toLowerCase();
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        e.stopPropagation();
         moveRemoteFocus('left');
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        e.stopPropagation();
         moveRemoteFocus('right');
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
+        e.stopPropagation();
         moveRemoteFocus('up');
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
+        e.stopPropagation();
         moveRemoteFocus('down');
       } else if (e.key === 'Escape' || e.key === 'Backspace') {
         e.preventDefault();
+        e.stopPropagation();
         handleBackAction();
       } else if (e.key === 'Enter' || e.key === ' ') {
         if (!controlsVisibleRef.current) {

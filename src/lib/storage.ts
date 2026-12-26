@@ -25,16 +25,134 @@ import type {
 } from '../types';
 
 const STORAGE_KEY = 'nightreel_store_v1';
+const FAMILY_SEED_FLAG = 'nightreel_family_seeded_v1';
+
+export const DEFAULT_FAMILY_PROFILES: ReadonlyArray<{
+  id: string;
+  name: string;
+  avatarGlyph: string;
+  avatarColor: string;
+}> = [
+  { id: 'prof-mom', name: 'Mom', avatarGlyph: 'M', avatarColor: '#F472B6' },
+  { id: 'prof-wiam-hidayer', name: 'Wiam and Hidayer', avatarGlyph: 'W', avatarColor: '#34D399' },
+  { id: 'prof-haroun', name: 'Haroun', avatarGlyph: 'H', avatarColor: '#22D3EE' },
+  { id: 'prof-guest', name: 'Guest', avatarGlyph: 'G', avatarColor: '#FBBF24' },
+];
+
+export function buildDefaultFamilyProfiles(roomId: string, now = new Date().toISOString()): Profile[] {
+  return DEFAULT_FAMILY_PROFILES.map((tpl) => ({
+    id: tpl.id,
+    roomId,
+    name: tpl.name,
+    avatarGlyph: tpl.avatarGlyph,
+    avatarColor: tpl.avatarColor,
+    favoriteGenres: [],
+    preferredMaxRuntime: 0,
+    audioCuesEnabled: false,
+    autoNextEnabled: true,
+    theaterDimLevel: 0,
+    lastPlayed: null,
+    createdAt: now,
+    updatedAt: now,
+  }));
+}
+
+export function ensureDefaultFamilyStore(base: NightReelStore): {
+  store: NightReelStore;
+  addedRoom: Room | null;
+  addedProfiles: Profile[];
+} {
+  let alreadySeeded = false;
+  try {
+    alreadySeeded = window.localStorage.getItem(FAMILY_SEED_FLAG) === '1';
+  } catch {
+    alreadySeeded = false;
+  }
+
+  const now = new Date().toISOString();
+  let rooms = [...base.rooms];
+  let profiles = [...base.profiles];
+  let activeRoomId = base.activeRoomId || rooms[0]?.id || null;
+  let activeProfileId = base.activeProfileId || profiles[0]?.id || null;
+  let addedRoom: Room | null = null;
+  const addedProfiles: Profile[] = [];
+
+  if (rooms.length === 0) {
+    addedRoom = {
+      id: 'room-family',
+      name: 'Family NightReel',
+      mode: 'shared',
+      shareCode: 'FAMILY',
+      syncTimer: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    rooms = [addedRoom];
+    activeRoomId = addedRoom.id;
+  }
+
+  if (activeRoomId && (!alreadySeeded || profiles.length === 0)) {
+    const existingNames = new Set(
+      profiles
+        .filter((p) => p.roomId === activeRoomId)
+        .map((p) => p.name.trim().toLowerCase())
+    );
+    const existingIds = new Set(profiles.map((p) => p.id));
+
+    for (const tpl of buildDefaultFamilyProfiles(activeRoomId, now)) {
+      if (!existingNames.has(tpl.name.trim().toLowerCase())) {
+        const finalProfile = existingIds.has(tpl.id)
+          ? { ...tpl, id: `${tpl.id}-${activeRoomId.slice(-6)}` }
+          : tpl;
+        profiles.push(finalProfile);
+        addedProfiles.push(finalProfile);
+        existingNames.add(finalProfile.name.trim().toLowerCase());
+        existingIds.add(finalProfile.id);
+      }
+    }
+
+    if (!activeProfileId || !profiles.some((p) => p.id === activeProfileId)) {
+      const haroun = profiles.find(
+        (p) => p.roomId === activeRoomId && p.name.trim().toLowerCase() === 'haroun'
+      );
+      activeProfileId = haroun?.id || profiles[0]?.id || null;
+    }
+
+    try {
+      window.localStorage.setItem(FAMILY_SEED_FLAG, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return {
+    store: {
+      ...base,
+      rooms,
+      profiles,
+      activeRoomId,
+      activeProfileId,
+    },
+    addedRoom,
+    addedProfiles,
+  };
+}
 
 export function loadLocalStore(): NightReelStore {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyStore();
+    if (!raw) {
+      const { store } = ensureDefaultFamilyStore(createEmptyStore());
+      saveLocalStore(store);
+      return store;
+    }
     const parsed = JSON.parse(raw) as Partial<NightReelStore>;
     if (!parsed || !Array.isArray(parsed.rooms) || !Array.isArray(parsed.profiles)) {
-      return createEmptyStore();
+      const { store } = ensureDefaultFamilyStore(createEmptyStore());
+      saveLocalStore(store);
+      return store;
     }
-    return {
+    const hydrated: NightReelStore = {
       version: 1,
       rooms: parsed.rooms,
       profiles: parsed.profiles,
@@ -47,8 +165,14 @@ export function loadLocalStore(): NightReelStore {
       unlockedProfileIds: [],
       watchDatesByProfile: parsed.watchDatesByProfile || {},
     };
+    const { store, addedRoom, addedProfiles } = ensureDefaultFamilyStore(hydrated);
+    if (addedRoom || addedProfiles.length > 0) {
+      saveLocalStore(store);
+    }
+    return store;
   } catch {
-    return createEmptyStore();
+    const { store } = ensureDefaultFamilyStore(createEmptyStore());
+    return store;
   }
 }
 

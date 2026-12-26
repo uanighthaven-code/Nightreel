@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut, Tv } from 'lucide-react';
 import { verifyPin } from '../utils/backup';
+import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
 import type { Profile } from '../types';
 
 const COLORS = ['#22D3EE', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB7185', '#94A3B8'];
@@ -45,6 +46,13 @@ export function ProfileRoomModal({
   const [pinChallengeProfile, setPinChallengeProfile] = useState<Profile | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useRemoteFocusTrap({
+    containerRef: modalRef,
+    active: true,
+    initialSelector: '[data-tv-primary="true"]',
+  });
 
   const roomProfiles = profiles.filter((p) => p.roomId === activeRoomId);
 
@@ -73,6 +81,7 @@ export function ProfileRoomModal({
 
   return (
     <div
+      ref={modalRef}
       className="fixed inset-0 z-40 bg-black/80 flex items-start justify-center overflow-y-auto p-5 sm:p-8 lg:p-12"
       role="dialog"
       aria-modal="true"
@@ -142,8 +151,9 @@ export function ProfileRoomModal({
               >
                 <button
                   type="button"
+                  data-tv-primary={p.id === activeProfile.id ? 'true' : undefined}
                   onClick={() => attemptSwitch(p)}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer rounded-lg p-1 focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#111827]"
                 >
                   <span
                     className="w-9 h-9 rounded-lg flex items-center justify-center font-display font-bold text-slate-950 shrink-0"
