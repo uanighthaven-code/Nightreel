@@ -118,6 +118,7 @@ export interface SourceSettings {
   customTemplates: CustomSourceTemplate[];
   proxyPrefix: string;
   preferredOrder: string[];
+  blockPopups?: boolean;
 }
 
 export interface SyncTimer {

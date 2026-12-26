@@ -90,6 +90,7 @@ export const DEFAULT_SOURCE_SETTINGS: SourceSettings = {
   customTemplates: [],
   proxyPrefix: '',
   preferredOrder: BUILT_IN_SOURCES.map((s) => s.id),
+  blockPopups: false,
 };
 
 export function isSafeHttpUrl(raw: string): boolean {

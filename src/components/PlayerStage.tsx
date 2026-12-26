@@ -11,6 +11,8 @@ import {
   Users,
   Check,
   SlidersHorizontal,
+  Shield,
+  ShieldOff,
 } from 'lucide-react';
 import {
   buildSourceUrl,
@@ -337,6 +339,30 @@ export function PlayerStage({
           </button>
           <button
             type="button"
+            onClick={() =>
+              onSaveSourceSettings({
+                ...sourceSettings,
+                blockPopups: !sourceSettings.blockPopups,
+              })
+            }
+            aria-label="Toggle pop-up shield"
+            aria-pressed={Boolean(sourceSettings.blockPopups)}
+            title="Optional: blocks pop-up ad tabs & redirects. Turn off if a host complains about sandboxing."
+            className={`min-h-[46px] px-3.5 rounded-xl border text-sm flex items-center gap-1.5 whitespace-nowrap ${
+              sourceSettings.blockPopups
+                ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:bg-[#162032]'
+            }`}
+          >
+            {sourceSettings.blockPopups ? (
+              <Shield className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <ShieldOff className="w-4 h-4 text-slate-400" aria-hidden="true" />
+            )}
+            Pop-up shield: {sourceSettings.blockPopups ? 'On' : 'Off'}
+          </button>
+          <button
+            type="button"
             onClick={toggleFullscreen}
             aria-label="Toggle fullscreen"
             className="min-h-[46px] px-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] text-sm text-slate-200 flex items-center gap-1.5"
@@ -351,12 +377,15 @@ export function PlayerStage({
       <div className="relative w-full aspect-video max-h-[68vh] rounded-2xl overflow-hidden border border-[#1F2D45] bg-black flex items-center justify-center shadow-2xl">
         {resolved.url ? (
           <iframe
-            key={`${sourceId}-${season}-${episode}-${reloadNonce}`}
+            key={`${sourceId}-${season}-${episode}-${reloadNonce}-${sourceSettings.blockPopups ? 'shield' : 'open'}`}
             src={resolved.url}
             title={`${item.title} player via ${activeSource?.label || 'source'}`}
             className="w-full h-full border-0"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             referrerPolicy="origin"
+            {...(sourceSettings.blockPopups
+              ? { sandbox: 'allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock' }
+              : {})}
             onLoad={() => {
               setLoadedOnce(true);
               setStalled(false);
@@ -463,9 +492,12 @@ export function PlayerStage({
 
       {/* Bottom Controls Strip (dimmable) */}
       <div
-        className="px-4 sm:px-6 py-4 bg-[#0A0F1A] border-t border-[#1F2D45] space-y-4"
+        className="px-4 sm:px-6 py-4 bg-[#0A0F1A] border border-[#1F2D45] rounded-2xl space-y-4"
         style={{ opacity: dimOpacity }}
       >
+        <p className="text-xs text-slate-400">
+          Ads and pop-ups come from the third-party video host, not NightReel. On phones, turn on <span className="text-slate-200 font-medium">Pop-up shield</span> above (turn it off if a host complains about sandboxing), or open NightReel in <span className="text-slate-200 font-medium">Brave</span>, <span className="text-slate-200 font-medium">Firefox + uBlock Origin</span>, or Android Private DNS (<span className="font-mono text-slate-300">dns.adguard-dns.com</span>).
+        </p>
         {/* Helpful notice when a selected host expects a numeric TMDB ID */}
         {resolved.needsTmdbId && (
           <div className="rounded-lg bg-amber-500/10 border border-amber-400/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
