@@ -339,15 +339,23 @@ export function PlayerStage({
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const nextBlock = !sourceSettings.blockPopups;
+              if (nextBlock && !activeSource?.allowSandbox) {
+                const sb = enabledSources.find((s) => s.allowSandbox);
+                if (sb) {
+                  setSourceId(sb.id);
+                  setReloadNonce((n) => n + 1);
+                }
+              }
               onSaveSourceSettings({
                 ...sourceSettings,
-                blockPopups: !sourceSettings.blockPopups,
-              })
-            }
+                blockPopups: nextBlock,
+              });
+            }}
             aria-label="Toggle pop-up shield"
             aria-pressed={Boolean(sourceSettings.blockPopups)}
-            title="Optional: blocks pop-up ad tabs & redirects. Turn off if a host complains about sandboxing."
+            title="Blocks pop-up ad tabs & redirects. Auto-picks VidPrime, CineSrc, or VidSrc PM when on."
             className={`min-h-[46px] px-3.5 rounded-xl border text-sm flex items-center gap-1.5 whitespace-nowrap ${
               sourceSettings.blockPopups
                 ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
@@ -496,12 +504,12 @@ export function PlayerStage({
         style={{ opacity: dimOpacity }}
       >
         <p className="text-xs text-slate-400">
-          Ads and pop-ups come from the third-party video host, not NightReel. On phones, turn on <span className="text-slate-200 font-medium">Pop-up shield</span> above (turn it off if a host complains about sandboxing), or open NightReel in <span className="text-slate-200 font-medium">Brave</span>, <span className="text-slate-200 font-medium">Firefox + uBlock Origin</span>, or Android Private DNS (<span className="font-mono text-slate-300">dns.adguard-dns.com</span>).
+          Shielded sources (<span className="text-emerald-300 font-medium">VidPrime</span>, <span className="text-emerald-300 font-medium">CineSrc</span>, <span className="text-emerald-300 font-medium">VidSrc PM</span>) allow <span className="text-slate-200 font-medium">Pop-up shield</span> to block mobile ad redirects directly.
         </p>
         {/* Helpful notice when a selected host expects a numeric TMDB ID */}
         {resolved.needsTmdbId && (
           <div className="rounded-lg bg-amber-500/10 border border-amber-400/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
-            <span>{activeSource?.label} works best with a numeric TMDB ID. Try VidSrc CC, 2Embed, or SuperEmbed for IMDb titles.</span>
+            <span>{activeSource?.label} works best with a numeric TMDB ID. Try VidSrc PM, VidSrc CC, 2Embed, or SuperEmbed for IMDb titles.</span>
             <button
               type="button"
               onClick={handleNextSource}
@@ -523,12 +531,14 @@ export function PlayerStage({
                   setSourceId(src.id);
                   setReloadNonce((n) => n + 1);
                 }}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border whitespace-nowrap ${
+                title={src.allowSandbox ? `${src.label} — allows pop-up shield / sandboxing` : src.note}
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-medium border whitespace-nowrap flex items-center gap-1.5 ${
                   activeSource?.id === src.id
                     ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
                     : 'bg-[#111827] border-[#1F2D45] text-slate-300 hover:border-slate-500'
                 }`}
               >
+                {src.allowSandbox && <Shield className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />}
                 {src.label}
               </button>
             ))}

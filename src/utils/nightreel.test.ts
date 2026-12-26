@@ -126,7 +126,7 @@ test('sources: blocks unsafe schemes and cycles past disabled sources', () => {
   assert.equal(isSafeHttpUrl('data:text/html,hi'), false);
 
   const built = buildSourceUrl(BUILT_IN_SOURCES[0], sampleCatalog[0]);
-  assert.equal(built.rawUrl, 'https://vidlink.pro/movie/329865');
+  assert.equal(built.rawUrl, 'https://vidprime.top/movie/329865');
 
   const withProxy = buildSourceUrl(BUILT_IN_SOURCES[0], sampleCatalog[0], 1, 1, 'https://worker.example.com/proxy');
   assert.ok(withProxy.url.startsWith('https://worker.example.com/proxy/'));
@@ -142,7 +142,11 @@ test('sources: blocks unsafe schemes and cycles past disabled sources', () => {
     tmdbId: undefined,
     imdbId: 'tt0903747',
   };
-  assert.equal(pickBestDefaultSourceId(imdbOnlyItem, DEFAULT_SOURCE_SETTINGS), 'vidsrc-cc');
+  assert.equal(pickBestDefaultSourceId(imdbOnlyItem, DEFAULT_SOURCE_SETTINGS), 'vidsrc-pm');
+  assert.equal(
+    pickBestDefaultSourceId(sampleCatalog[0], { ...DEFAULT_SOURCE_SETTINGS, blockPopups: true }, 'vidlink'),
+    'vidprime'
+  );
   const superSrc = BUILT_IN_SOURCES.find((s) => s.id === 'superembed')!;
   assert.equal(buildSourceUrl(superSrc, imdbOnlyItem, 1, 1).rawUrl.includes('tmdb=1'), false);
 });

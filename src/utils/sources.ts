@@ -7,14 +7,42 @@ export interface VideoSource {
   moviePattern: string;
   tvPattern: string;
   supportsImdb?: boolean;
+  allowSandbox?: boolean;
   isCustom?: boolean;
 }
 
 export const BUILT_IN_SOURCES: VideoSource[] = [
   {
+    id: 'vidprime',
+    label: 'VidPrime',
+    note: 'Clean player that allows pop-up shield / sandboxing',
+    moviePattern: 'https://vidprime.top/movie/{id}',
+    tvPattern: 'https://vidprime.top/tv/{id}/{season}/{episode}',
+    supportsImdb: false,
+    allowSandbox: true,
+  },
+  {
+    id: 'cinesrc',
+    label: 'CineSrc',
+    note: 'Subtitle-rich player that allows pop-up shield / sandboxing',
+    moviePattern: 'https://cinesrc.st/embed/movie/{id}',
+    tvPattern: 'https://cinesrc.st/embed/tv/{id}?s={season}&e={episode}',
+    supportsImdb: false,
+    allowSandbox: true,
+  },
+  {
+    id: 'vidsrc-pm',
+    label: 'VidSrc PM',
+    note: 'Alternate mirror (allows pop-up shield / sandboxing)',
+    moviePattern: 'https://vidsrc.pm/embed/movie/{id}',
+    tvPattern: 'https://vidsrc.pm/embed/tv/{id}/{season}/{episode}',
+    supportsImdb: true,
+    allowSandbox: true,
+  },
+  {
     id: 'vidlink',
     label: 'VidLink',
-    note: 'Fast primary player (requires TMDB ID)',
+    note: 'Fast primary player (TMDB ID, unsandboxed only)',
     moviePattern: 'https://vidlink.pro/movie/{id}',
     tvPattern: 'https://vidlink.pro/tv/{id}/{season}/{episode}',
     supportsImdb: false,
@@ -22,7 +50,7 @@ export const BUILT_IN_SOURCES: VideoSource[] = [
   {
     id: 'vidfast',
     label: 'VidFast',
-    note: 'Adaptive HD mirror (requires TMDB ID)',
+    note: 'Adaptive HD mirror (TMDB ID)',
     moviePattern: 'https://vidfast.pro/movie/{id}',
     tvPattern: 'https://vidfast.pro/tv/{id}/{season}/{episode}',
     supportsImdb: false,
@@ -41,14 +69,6 @@ export const BUILT_IN_SOURCES: VideoSource[] = [
     note: 'Backup VidSrc cluster (TMDB & IMDb)',
     moviePattern: 'https://vidsrc.to/embed/movie/{id}',
     tvPattern: 'https://vidsrc.to/embed/tv/{id}/{season}/{episode}',
-    supportsImdb: true,
-  },
-  {
-    id: 'vidsrc-pm',
-    label: 'VidSrc PM',
-    note: 'Lightweight alternate mirror',
-    moviePattern: 'https://vidsrc.pm/embed/movie/{id}',
-    tvPattern: 'https://vidsrc.pm/embed/tv/{id}/{season}/{episode}',
     supportsImdb: true,
   },
   {
@@ -147,9 +167,16 @@ export function pickBestDefaultSourceId(
 
   if (preferredId && enabled.some((s) => s.id === preferredId)) {
     const pref = enabled.find((s) => s.id === preferredId)!;
-    if (hasTmdb || !hasImdb || pref.supportsImdb !== false) {
+    const okId = hasTmdb || !hasImdb || pref.supportsImdb !== false;
+    const okSandbox = !settings.blockPopups || Boolean(pref.allowSandbox);
+    if (okId && okSandbox) {
       return pref.id;
     }
+  }
+
+  if (settings.blockPopups) {
+    const sbMatch = enabled.find((s) => s.allowSandbox && (hasTmdb || !hasImdb || s.supportsImdb));
+    if (sbMatch) return sbMatch.id;
   }
 
   if (!hasTmdb && hasImdb) {
