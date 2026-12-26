@@ -255,40 +255,41 @@ export function PlayerStage({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-50 bg-[#05080F] text-slate-100 flex flex-col overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#05080F] text-slate-100 flex flex-col overflow-y-auto px-4 sm:px-8 lg:px-12 py-4 sm:py-6 lg:py-8"
       role="dialog"
       aria-modal="true"
       aria-label={`Playing ${item.title}`}
     >
+      <div className="w-full max-w-[1120px] mx-auto flex flex-col gap-4">
       {/* Player Header Bar (dimmable for ambient theater mode) */}
       <div
-        className="px-4 sm:px-6 py-3 bg-[#0A0F1A] border-b border-[#1F2D45] flex flex-wrap items-center justify-between gap-3"
+        className="px-4 sm:px-6 py-3.5 bg-[#0A0F1A] border border-[#1F2D45] rounded-2xl flex flex-wrap items-center justify-between gap-3"
         style={{ opacity: dimOpacity }}
       >
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 text-sm text-slate-100 flex items-center gap-1.5 shrink-0"
+            className="min-h-[46px] px-4 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] text-sm font-medium text-slate-100 flex items-center gap-2 shrink-0"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             Back
           </button>
           <div className="min-w-0">
-            <h1 className="font-display text-base sm:text-lg font-semibold text-white truncate">
+            <h1 className="font-display text-lg sm:text-xl font-semibold text-white truncate">
               {item.title}
             </h1>
-            <p className="text-xs text-slate-400 font-mono tabular-nums truncate">
+            <p className="text-xs sm:text-sm text-slate-400 font-mono tabular-nums truncate">
               {item.type !== 'movie' ? `S${season} E${episode}` : 'Movie'} · Source: {activeSource?.label || 'None'}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleNextSource}
-            className="min-h-[40px] px-3.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs hover:bg-cyan-300 flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[46px] px-4 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center gap-2 whitespace-nowrap"
           >
             <SkipForward className="w-4 h-4" aria-hidden="true" />
             Next source
@@ -297,9 +298,9 @@ export function PlayerStage({
             type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
             aria-label="Retry current source"
-            className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs text-slate-200 flex items-center gap-1.5"
+            className="min-h-[46px] px-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] text-sm text-slate-200 flex items-center gap-1.5"
           >
-            <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <RotateCw className="w-4 h-4" aria-hidden="true" />
             Retry
           </button>
           {resolved.rawUrl && (
@@ -307,53 +308,53 @@ export function PlayerStage({
               href={resolved.rawUrl}
               target="_blank"
               rel="noreferrer"
-              className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[46px] px-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] text-sm text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              <ExternalLink className="w-4 h-4" aria-hidden="true" />
               Open in new tab
             </a>
           )}
           <button
             type="button"
             onClick={handleMarkBroken}
-            className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-rose-400/70 text-xs text-rose-300 flex items-center gap-1.5 whitespace-nowrap"
+            className="min-h-[46px] px-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-rose-400 hover:bg-[#162032] text-sm text-rose-300 flex items-center gap-1.5 whitespace-nowrap"
           >
-            <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+            <Ban className="w-4 h-4" aria-hidden="true" />
             Mark broken
           </button>
           <button
             type="button"
             onClick={() => onUpdateDimLevel(profile.theaterDimLevel > 0 ? 0 : 65)}
             aria-label="Toggle ambient theater dimmer"
-            className={`min-h-[40px] px-3 rounded-lg border text-xs flex items-center gap-1.5 ${
+            className={`min-h-[46px] px-3.5 rounded-xl border text-sm flex items-center gap-1.5 ${
               profile.theaterDimLevel > 0
                 ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
-                : 'bg-[#111827] border-[#1F2D45] text-slate-200'
+                : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:bg-[#162032]'
             }`}
           >
-            <SunMedium className="w-3.5 h-3.5" aria-hidden="true" />
+            <SunMedium className="w-4 h-4" aria-hidden="true" />
             Dim
           </button>
           <button
             type="button"
             onClick={toggleFullscreen}
             aria-label="Toggle fullscreen"
-            className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs text-slate-200 flex items-center gap-1.5"
+            className="min-h-[46px] px-3.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] text-sm text-slate-200 flex items-center gap-1.5"
           >
-            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <Maximize2 className="w-4 h-4" aria-hidden="true" />
             Fullscreen
           </button>
         </div>
       </div>
 
-      {/* Unsandboxed Video Frame Area */}
-      <div className="relative flex-1 min-h-[380px] lg:min-h-[540px] bg-black flex items-center justify-center">
+      {/* Unsandboxed Video Frame Area (cozy 16:9 theater framing with overscan-safe margins) */}
+      <div className="relative w-full aspect-video max-h-[68vh] rounded-2xl overflow-hidden border border-[#1F2D45] bg-black flex items-center justify-center shadow-2xl">
         {resolved.url ? (
           <iframe
             key={`${sourceId}-${season}-${episode}-${reloadNonce}`}
             src={resolved.url}
             title={`${item.title} player via ${activeSource?.label || 'source'}`}
-            className="w-full h-full min-h-[380px] lg:min-h-[540px] border-0"
+            className="w-full h-full border-0"
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             referrerPolicy="origin"
             onLoad={() => {
@@ -708,6 +709,7 @@ export function PlayerStage({
             {customError && <p className="text-xs text-rose-400">{customError}</p>}
           </div>
         )}
+      </div>
       </div>
     </div>
   );

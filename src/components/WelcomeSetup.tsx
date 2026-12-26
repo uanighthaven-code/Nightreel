@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Cloud, Upload, Plus } from 'lucide-react';
-import type { RoomMode } from '../types';
 
 const AVATAR_GLYPHS = ['N', 'A', 'K', 'M', 'S', 'R', 'J', 'L', 'V', 'Z'];
 const AVATAR_COLORS = ['#22D3EE', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB7185', '#94A3B8'];
@@ -8,8 +7,6 @@ const GENRE_HINTS = ['Sci-Fi', 'Thriller', 'Drama', 'Action', 'Comedy', 'Mystery
 
 interface WelcomeSetupProps {
   onCreateFirst: (data: {
-    roomName: string;
-    roomMode: RoomMode;
     profileName: string;
     avatarGlyph: string;
     avatarColor: string;
@@ -29,8 +26,6 @@ export function WelcomeSetup({
   signedInEmail,
   authBusy,
 }: WelcomeSetupProps) {
-  const [roomName, setRoomName] = useState('');
-  const [roomMode, setRoomMode] = useState<RoomMode>('shared');
   const [profileName, setProfileName] = useState('');
   const [avatarGlyph, setAvatarGlyph] = useState('A');
   const [avatarColor, setAvatarColor] = useState('#22D3EE');
@@ -45,12 +40,7 @@ export function WelcomeSetup({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const rName = roomName.trim();
     const pName = profileName.trim();
-    if (!rName) {
-      setError('Enter a room name (for example, Living Room or Personal).');
-      return;
-    }
     if (!pName) {
       setError('Enter your profile name.');
       return;
@@ -61,8 +51,6 @@ export function WelcomeSetup({
     }
     setError('');
     onCreateFirst({
-      roomName: rName,
-      roomMode,
       profileName: pName,
       avatarGlyph,
       avatarColor,
@@ -115,53 +103,13 @@ export function WelcomeSetup({
       <main className="lg:col-span-7 flex items-center justify-center p-6 sm:p-10 lg:p-14">
         <div className="w-full max-w-xl space-y-6">
           <div className="space-y-1.5">
-            <h2 className="font-display text-2xl font-semibold text-white">Create your first room &amp; profile</h2>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white">Create your profile</h2>
             <p className="text-sm text-slate-400">
-              Saved automatically to this device right away, with optional Google sign-in for live cloud sync across TV and phone.
+              Saved automatically to this device right away, with optional Google sign-in for cloud sync across TV and phone.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5 bg-[#111827] border border-[#1F2D45] rounded-2xl p-6">
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label htmlFor="setup-room-name" className="block text-sm font-medium text-slate-200">
-                  Room name
-                </label>
-                <input
-                  id="setup-room-name"
-                  type="text"
-                  value={roomName}
-                  onChange={(e) => setRoomName(e.target.value)}
-                  placeholder="Living Room"
-                  maxLength={60}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg bg-[#0A0F1A] border border-[#1F2D45] text-slate-100 placeholder:text-slate-500 text-sm focus:border-cyan-400"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="block text-sm font-medium text-slate-200">Room type</span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-[#0A0F1A] border border-[#1F2D45] rounded-lg min-h-[44px]">
-                  <button
-                    type="button"
-                    onClick={() => setRoomMode('shared')}
-                    className={`rounded-md text-xs font-medium whitespace-nowrap ${
-                      roomMode === 'shared' ? 'bg-[#162032] text-cyan-300' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Shared
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRoomMode('solo')}
-                    className={`rounded-md text-xs font-medium whitespace-nowrap ${
-                      roomMode === 'solo' ? 'bg-[#162032] text-cyan-300' : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Solo
-                  </button>
-                </div>
-              </div>
-            </div>
+          <form onSubmit={handleSubmit} className="space-y-5 bg-[#111827] border border-[#1F2D45] rounded-2xl p-6 sm:p-8">
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">

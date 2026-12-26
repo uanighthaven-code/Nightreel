@@ -123,19 +123,19 @@ export function TitleDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-black/80 flex items-start justify-center overflow-y-auto p-3 sm:p-6"
+      className="fixed inset-0 z-40 bg-black/80 flex items-start justify-center overflow-y-auto p-5 sm:p-8 lg:p-12"
       role="dialog"
       aria-modal="true"
       aria-label={`${item.title} details`}
     >
-      <div className="relative w-full max-w-5xl bg-[#0D1322] border border-[#1F2D45] rounded-2xl overflow-hidden my-4">
+      <div className="relative w-full max-w-4xl bg-[#0D1322] border border-[#1F2D45] rounded-2xl overflow-hidden my-4 sm:my-6">
         <button
           type="button"
           onClick={onClose}
           aria-label="Close title details"
-          className="absolute top-4 right-4 z-10 w-10 h-10 rounded-lg bg-[#0A0F1A]/90 border border-[#1F2D45] text-slate-200 hover:border-cyan-400 flex items-center justify-center"
+          className="absolute top-5 right-5 z-10 w-12 h-12 rounded-xl bg-[#0A0F1A]/90 border border-[#1F2D45] text-slate-100 hover:border-cyan-400 hover:bg-[#162032] flex items-center justify-center"
         >
-          <X className="w-5 h-5" aria-hidden="true" />
+          <X className="w-6 h-6" aria-hidden="true" />
         </button>
 
         <div className="p-6 sm:p-8 space-y-8">

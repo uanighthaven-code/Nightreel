@@ -24,16 +24,16 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 bg-[#0A0F1A]/95 border-b border-[#1F2D45]">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1220px] mx-auto px-5 sm:px-8 lg:px-12 h-[72px] flex items-center justify-between gap-6">
         <button
           type="button"
           onClick={() => onSelectTab('home')}
-          className="font-display text-xl font-bold tracking-tight text-white hover:text-cyan-300 whitespace-nowrap shrink-0"
+          className="font-display text-2xl font-bold tracking-tight text-white hover:text-cyan-300 whitespace-nowrap shrink-0 px-1 py-1"
         >
           NightReel
         </button>
 
-        <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+        <nav className="hidden md:flex items-center gap-3 lg:gap-5" aria-label="Primary navigation">
           {NAV_ITEMS.map((item) => {
             const active = activeTab === item.id;
             return (
@@ -41,10 +41,10 @@ export function TopBar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative py-2 text-sm font-medium whitespace-nowrap shrink-0 border-b-2 ${
+                className={`relative min-h-[44px] px-3 py-2 text-[15px] font-medium whitespace-nowrap shrink-0 rounded-lg border-b-2 ${
                   active
-                    ? 'text-cyan-300 border-cyan-400'
-                    : 'text-slate-300 border-transparent hover:text-white'
+                    ? 'text-cyan-300 border-cyan-400 bg-cyan-400/10'
+                    : 'text-slate-300 border-transparent hover:text-white hover:bg-[#162032]'
                 }`}
               >
                 {item.label}
@@ -57,10 +57,10 @@ export function TopBar({
           type="button"
           onClick={onOpenProfileModal}
           aria-label={`Open profile switcher for ${activeProfile.name}`}
-          className="min-h-[42px] px-3.5 py-1.5 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 flex items-center gap-2.5 text-sm font-medium text-slate-100 whitespace-nowrap shrink-0"
+          className="min-h-[46px] px-4 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] flex items-center gap-2.5 text-sm font-medium text-slate-100 whitespace-nowrap shrink-0"
         >
           <span
-            className="w-6 h-6 rounded-md flex items-center justify-center text-xs font-bold text-slate-950 shrink-0"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-xs font-bold text-slate-950 shrink-0"
             style={{ backgroundColor: activeProfile.avatarColor }}
             aria-hidden="true"
           >

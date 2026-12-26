@@ -28,11 +28,11 @@ export function MediaCard({ item, state, reason, onOpen }: MediaCardProps) {
     <button
       type="button"
       onClick={() => onOpen(item)}
-      className="group text-left w-full flex flex-col gap-2.5 p-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 focus-visible:border-cyan-400"
+      className="group text-left w-full flex flex-col gap-2.5 p-2.5 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] focus-visible:border-cyan-400 focus-visible:bg-[#162032]"
     >
       <MediaPoster src={item.posterUrl} alt={item.title} type={item.type} />
       <div className="px-1 pb-1 space-y-1 w-full min-w-0">
-        <div className="font-display text-sm font-semibold text-slate-100 group-hover:text-cyan-200 truncate">
+        <div className="font-display text-[15px] font-semibold text-slate-100 group-hover:text-cyan-200 truncate">
           {item.title}
         </div>
         <div className="flex items-center gap-1.5 text-xs text-slate-400 tabular-nums truncate">

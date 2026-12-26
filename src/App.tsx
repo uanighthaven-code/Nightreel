@@ -61,7 +61,6 @@ import type {
   Profile,
   ProfileItemState,
   Room,
-  RoomMode,
   ScheduleEntry,
   SourceSettings,
   SyncTimer,
@@ -365,8 +364,6 @@ export default function App() {
   };
 
   const handleCreateFirst = (data: {
-    roomName: string;
-    roomMode: RoomMode;
     profileName: string;
     avatarGlyph: string;
     avatarColor: string;
@@ -376,8 +373,8 @@ export default function App() {
     const now = new Date().toISOString();
     const room: Room = {
       id: createId('room'),
-      name: data.roomName,
-      mode: data.roomMode,
+      name: 'My NightReel',
+      mode: 'shared',
       ownerUid: user?.uid,
       shareCode: createShareCode(),
       syncTimer: null,
@@ -725,7 +722,7 @@ export default function App() {
         onOpenProfileModal={() => setShowProfileModal(true)}
       />
 
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 w-full max-w-[1220px] mx-auto px-5 sm:px-8 lg:px-12 py-6 lg:py-9">
         {snapshotBanner && (
           <div className="mb-6 p-4 rounded-xl bg-cyan-400/10 border border-cyan-400/50 flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-cyan-100">
@@ -909,20 +906,18 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#1F2D45] py-5 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-slate-400">
-          <span>
-            NightReel · Room: <span className="text-slate-200">{activeRoom.name}</span> ({activeRoom.mode})
-          </span>
-          <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={() => setActiveTab('recap')} className="hover:text-cyan-300">
+      <footer className="border-t border-[#1F2D45] py-6 px-5 sm:px-8 lg:px-12">
+        <div className="max-w-[1220px] mx-auto flex flex-wrap items-center justify-between gap-4 text-sm text-slate-400">
+          <span>NightReel · Profile: <span className="text-slate-200">{activeProfile.name}</span></span>
+          <div className="flex flex-wrap items-center gap-5">
+            <button type="button" onClick={() => setActiveTab('recap')} className="min-h-[40px] hover:text-cyan-300">
               Year in Review
             </button>
-            <button type="button" onClick={() => setShowBackupModal(true)} className="hover:text-cyan-300">
+            <button type="button" onClick={() => setShowBackupModal(true)} className="min-h-[40px] hover:text-cyan-300">
               Backup &amp; QR Transfer
             </button>
-            <button type="button" onClick={() => setShowProfileModal(true)} className="hover:text-cyan-300">
-              Rooms &amp; Profiles
+            <button type="button" onClick={() => setShowProfileModal(true)} className="min-h-[40px] hover:text-cyan-300">
+              Profiles &amp; Settings
             </button>
           </div>
         </div>
@@ -1027,55 +1022,11 @@ export default function App() {
 
       {showProfileModal && (
         <ProfileRoomModal
-          rooms={store.rooms}
           profiles={store.profiles}
           activeRoomId={activeRoom.id}
           activeProfile={activeProfile}
           signedInEmail={user?.email}
           onClose={() => setShowProfileModal(false)}
-          onSwitchRoom={(rid) => {
-            const firstProf = store.profiles.find((p) => p.roomId === rid);
-            setStore((prev) => ({
-              ...prev,
-              activeRoomId: rid,
-              activeProfileId: firstProf?.id || prev.activeProfileId,
-            }));
-          }}
-          onCreateRoom={(name, mode) => {
-            const now = new Date().toISOString();
-            const room: Room = {
-              id: createId('room'),
-              name,
-              mode,
-              ownerUid: user?.uid,
-              shareCode: createShareCode(),
-              syncTimer: null,
-              createdAt: now,
-              updatedAt: now,
-            };
-            const prof: Profile = {
-              id: createId('prof'),
-              roomId: room.id,
-              name: activeProfile.name,
-              avatarGlyph: activeProfile.avatarGlyph,
-              avatarColor: activeProfile.avatarColor,
-              favoriteGenres: [],
-              preferredMaxRuntime: 0,
-              audioCuesEnabled: false,
-              autoNextEnabled: true,
-              theaterDimLevel: 0,
-              createdAt: now,
-              updatedAt: now,
-            };
-            setStore((prev) => ({
-              ...prev,
-              rooms: [...prev.rooms, room],
-              profiles: [...prev.profiles, prof],
-              activeRoomId: room.id,
-              activeProfileId: prof.id,
-            }));
-            void syncCreateRoom(room).then(() => syncProfile(prof, true)).catch(() => {});
-          }}
           onSwitchProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
           onCreateProfile={(data) => {
             const now = new Date().toISOString();

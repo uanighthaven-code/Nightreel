@@ -189,8 +189,8 @@ export function DiscoverView({
 
       {/* Results Grid */}
       {loading || searching ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-          {Array.from({ length: 12 }).map((_, idx) => (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+          {Array.from({ length: 10 }).map((_, idx) => (
             <div key={idx} className="aspect-[2/3] rounded-xl bg-[#111827] border border-[#1F2D45] animate-pulse" />
           ))}
         </div>
@@ -220,7 +220,7 @@ export function DiscoverView({
       ) : (
         <div className="space-y-3">
           <p className="text-xs text-slate-400 tabular-nums">{items.length} titles</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
             {items.map((item) => (
               <MediaCard
                 key={item.id}

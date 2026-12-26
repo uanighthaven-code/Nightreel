@@ -259,8 +259,8 @@ export function HomeView({
         </div>
 
         {loadingCatalog && recommendations.length === 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {Array.from({ length: 6 }).map((_, idx) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
+            {Array.from({ length: 5 }).map((_, idx) => (
               <div key={idx} className="aspect-[2/3] rounded-xl bg-[#111827] border border-[#1F2D45] animate-pulse" />
             ))}
           </div>
@@ -276,8 +276,8 @@ export function HomeView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {recommendations.slice(0, 6).map((rec) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
+            {recommendations.slice(0, 5).map((rec) => (
               <MediaCard
                 key={rec.item.id}
                 item={rec.item}
