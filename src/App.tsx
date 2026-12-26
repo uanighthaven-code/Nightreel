@@ -97,7 +97,15 @@ export default function App() {
   const [recapSection, setRecapSection] = useState<'overview' | 'journal'>('overview');
   const [tvMode, setTvMode] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('nightreel_tv_mode') === '1';
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tv') === '1') return true;
+      if (params.get('tv') === '0') return false;
+      const saved = window.localStorage.getItem('nightreel_tv_mode');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+      return /Web0S|LG Browser|Xbox|SMART-TV|BRAVIA|Tizen|Roku|FireTV|AFT|AppleTV|PlayStation/i.test(
+        navigator.userAgent || ''
+      );
     } catch {
       return false;
     }
@@ -342,6 +350,9 @@ export default function App() {
         e.preventDefault();
         setActiveTab('discover');
         window.setTimeout(() => document.getElementById('discover-search')?.focus(), 40);
+      } else if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setTvMode((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -357,9 +368,11 @@ export default function App() {
     showBackupModal
   );
 
-  // Xbox Series S / Gamepad D-pad spatial focus navigation (yields to TV Mode's O(1) engine when no overlay is open)
+  const isTvPlayerOpen = Boolean(playingSession && tvMode && !useFullPlayer);
+
+  // Xbox Series S / Gamepad D-pad spatial focus navigation (yields to TV Mode & TvPlayer's own deterministic engines)
   useGamepadNav({
-    enabled: Boolean(activeProfile) && (!tvMode || anyOverlayOpen),
+    enabled: Boolean(activeProfile) && (!tvMode || (anyOverlayOpen && !isTvPlayerOpen)),
     audioCuesEnabled: Boolean(activeProfile?.audioCuesEnabled),
     onBack: () => {
       if (playingSession) {
@@ -399,6 +412,7 @@ export default function App() {
     avatarColor: string;
     pin: string;
     favoriteGenres: string[];
+    startInTvMode?: boolean;
   }) => {
     const now = new Date().toISOString();
     const room: Room = {
@@ -434,6 +448,9 @@ export default function App() {
       activeRoomId: room.id,
       activeProfileId: profile.id,
     }));
+    if (data.startInTvMode) {
+      setTvMode(true);
+    }
     void syncCreateRoom(room).then(() => syncProfile(profile, true)).catch(() => {});
   };
 
@@ -821,6 +838,7 @@ export default function App() {
               setRecapSection('journal');
               setActiveTab('recap');
             }}
+            onEnterTvMode={() => setTvMode(true)}
             onNavigate={(tab) => {
               if (tab === 'recap') setRecapSection('overview');
               setActiveTab(tab);

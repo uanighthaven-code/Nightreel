@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cloud, Upload, Plus } from 'lucide-react';
+import { Cloud, Upload, Plus, Tv } from 'lucide-react';
 
 const AVATAR_GLYPHS = ['N', 'A', 'K', 'M', 'S', 'R', 'J', 'L', 'V', 'Z'];
 const AVATAR_COLORS = ['#22D3EE', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB7185', '#94A3B8'];
@@ -12,6 +12,7 @@ interface WelcomeSetupProps {
     avatarColor: string;
     pin: string;
     favoriteGenres: string[];
+    startInTvMode?: boolean;
   }) => void;
   onImportJson: (raw: string) => { error?: string };
   onSignInGoogle: () => void;
@@ -31,6 +32,7 @@ export function WelcomeSetup({
   const [avatarColor, setAvatarColor] = useState('#22D3EE');
   const [pin, setPin] = useState('');
   const [favoriteGenres, setFavoriteGenres] = useState<string[]>([]);
+  const [startInTvMode, setStartInTvMode] = useState(false);
   const [error, setError] = useState('');
   const [importMsg, setImportMsg] = useState('');
 
@@ -56,6 +58,7 @@ export function WelcomeSetup({
       avatarColor,
       pin: pin.trim(),
       favoriteGenres,
+      startInTvMode,
     });
   };
 
@@ -213,11 +216,24 @@ export function WelcomeSetup({
               </div>
             </div>
 
+            <label className="flex items-center gap-3 rounded-xl bg-[#0A0F1A] border border-[#1F2D45] hover:border-cyan-400/50 px-4 py-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={startInTvMode}
+                onChange={(e) => setStartInTvMode(e.target.checked)}
+                className="w-4 h-4 accent-cyan-400 shrink-0"
+              />
+              <Tv className="w-4 h-4 text-cyan-300 shrink-0" aria-hidden="true" />
+              <span className="text-sm text-slate-200">
+                Open straight in <strong className="text-white">TV Mode</strong> (best for LG TV &amp; Xbox)
+              </span>
+            </label>
+
             {error && <p className="text-sm text-rose-400" role="alert">{error}</p>}
 
             <button
               type="submit"
-              className="w-full min-h-[48px] px-5 py-3 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] px-5 py-3 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center justify-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               Start NightReel

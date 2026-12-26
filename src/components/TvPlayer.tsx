@@ -22,10 +22,14 @@ import {
   getSandboxSources,
   pickBestSandboxSourceId,
 } from '../utils/sources';
+import { playFocusCue } from '../utils/audioCues';
 import type { MediaItem, Profile, ProfileItemState, Room, SourceSettings } from '../types';
 
 const QUICK_MOODS = ['Loved it', 'Mind-blown', 'Cozy', 'Thrilled', 'Moved', 'Meh'];
-const IDLE_HIDE_MS = 6000;
+const IDLE_HIDE_MS = 7000;
+const ROW_ORDER = ['top', 'servermenu', 'seasons', 'episodes', 'moods', 'fallback', 'autonext', 'bottom'] as const;
+const FOCUS_RING =
+  'focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-black focus:scale-[1.06]';
 
 interface TvPlayerProps {
   item: MediaItem;
@@ -49,6 +53,41 @@ interface TvPlayerProps {
   onCancelSyncTimer: () => void;
 }
 
+function getRowButtons(root: HTMLElement | null, row: string): HTMLButtonElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLButtonElement>(`button[data-tv-row="${row}"]:not([disabled])`)).filter(
+    (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && window.getComputedStyle(el).visibility !== 'hidden';
+    }
+  );
+}
+
+function focusClosestInRow(
+  root: HTMLElement | null,
+  row: string,
+  targetCenterX: number,
+  audioCuesEnabled: boolean
+): boolean {
+  const btns = getRowButtons(root, row);
+  if (btns.length === 0) return false;
+  let best = btns[0];
+  let bestDist = Infinity;
+  for (const b of btns) {
+    const r = b.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const dist = Math.abs(cx - targetCenterX);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = b;
+    }
+  }
+  best.focus({ preventScroll: true });
+  best.scrollIntoView({ inline: 'center', block: 'nearest' });
+  playFocusCue('tick', audioCuesEnabled);
+  return true;
+}
+
 export function TvPlayer({
   item,
   initialSeason,
@@ -67,6 +106,9 @@ export function TvPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const idleTimerRef = useRef<number | null>(null);
   const hoveringChromeRef = useRef(false);
+  const lastRemoteDirRef = useRef<number>(0);
+  const lastGamepadBtnRef = useRef<Record<string, boolean>>({});
+  const controlsVisibleRef = useRef(true);
 
   const [season, setSeason] = useState(initialSeason);
   const [episode, setEpisode] = useState(initialEpisode);
@@ -82,14 +124,15 @@ export function TvPlayer({
   const [syncRemainingSec, setSyncRemainingSec] = useState<number | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
+  controlsVisibleRef.current = controlsVisible;
+
   const sandboxSources = useMemo(() => getSandboxSources(sourceSettings), [sourceSettings]);
 
   const [sourceId, setSourceId] = useState(() =>
     pickBestSandboxSourceId(item, sourceSettings, itemState?.lastSourceId)
   );
 
-  const activeSource =
-    sandboxSources.find((s) => s.id === sourceId) || sandboxSources[0];
+  const activeSource = sandboxSources.find((s) => s.id === sourceId) || sandboxSources[0];
 
   const nextSource = useMemo(() => {
     const nextId = getNextSandboxSourceId(activeSource?.id || '', sourceSettings);
@@ -138,10 +181,132 @@ export function TvPlayer({
     }, IDLE_HIDE_MS);
   }, [overlayLockedOpen]);
 
-  const revealControls = useCallback(() => {
-    setControlsVisible(true);
-    scheduleHide();
-  }, [scheduleHide]);
+  const focusPrimaryControl = useCallback(() => {
+    const root = containerRef.current;
+    if (!root) return;
+    const activeSrcBtn = root.querySelector<HTMLButtonElement>('button[data-tv-active-source="true"]');
+    const target =
+      activeSrcBtn && activeSrcBtn.getBoundingClientRect().width > 0
+        ? activeSrcBtn
+        : getRowButtons(root, 'bottom')[0] || getRowButtons(root, 'top')[0];
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+  }, []);
+
+  const revealControls = useCallback(
+    (shouldFocusIfHidden = false) => {
+      const wasHidden = !controlsVisibleRef.current;
+      setControlsVisible(true);
+      scheduleHide();
+      if (wasHidden && shouldFocusIfHidden) {
+        window.setTimeout(() => focusPrimaryControl(), 20);
+      }
+    },
+    [scheduleHide, focusPrimaryControl]
+  );
+
+  // Move focus cleanly across explicit TV player rows (zero cursor needed)
+  const moveRemoteFocus = useCallback(
+    (dir: 'left' | 'right' | 'up' | 'down') => {
+      const root = containerRef.current;
+      if (!root) return;
+
+      if (!controlsVisibleRef.current) {
+        revealControls(true);
+        return;
+      }
+      scheduleHide();
+
+      const active = document.activeElement as HTMLElement | null;
+      const currentRow =
+        active && root.contains(active) && active.dataset.tvRow ? active.dataset.tvRow : null;
+
+      if (!active || !currentRow) {
+        focusPrimaryControl();
+        playFocusCue('tick', profile.audioCuesEnabled);
+        return;
+      }
+
+      if (dir === 'left' || dir === 'right') {
+        const btns = getRowButtons(root, currentRow);
+        if (btns.length === 0) return;
+        const idx = btns.indexOf(active as HTMLButtonElement);
+        const nextIdx =
+          idx === -1
+            ? 0
+            : dir === 'right'
+              ? Math.min(btns.length - 1, idx + 1)
+              : Math.max(0, idx - 1);
+        const nextBtn = btns[nextIdx];
+        nextBtn.focus({ preventScroll: true });
+        nextBtn.scrollIntoView({ inline: 'center', block: 'nearest' });
+        if (nextIdx !== idx) playFocusCue('tick', profile.audioCuesEnabled);
+        return;
+      }
+
+      // Vertical jump to adjacent populated row, picking closest horizontal button
+      const availableRows = ROW_ORDER.filter((r) => getRowButtons(root, r).length > 0);
+      const rIdx = availableRows.indexOf(currentRow as (typeof ROW_ORDER)[number]);
+      if (rIdx === -1) {
+        focusPrimaryControl();
+        return;
+      }
+      const nextRIdx =
+        dir === 'down'
+          ? Math.min(availableRows.length - 1, rIdx + 1)
+          : Math.max(0, rIdx - 1);
+      if (nextRIdx === rIdx) return;
+
+      const activeRect = active.getBoundingClientRect();
+      const centerX = activeRect.left + activeRect.width / 2;
+      focusClosestInRow(root, availableRows[nextRIdx], centerX, profile.audioCuesEnabled);
+    },
+    [revealControls, scheduleHide, focusPrimaryControl, profile.audioCuesEnabled]
+  );
+
+  // Auto-focus primary button when player opens
+  useEffect(() => {
+    const t = window.setTimeout(() => focusPrimaryControl(), 60);
+    return () => window.clearTimeout(t);
+  }, [focusPrimaryControl]);
+
+  // Auto-focus active episode when Episodes drawer opens
+  useEffect(() => {
+    if (!showEpisodePicker) return;
+    const t = window.setTimeout(() => {
+      const root = containerRef.current;
+      if (!root) return;
+      const activeEp =
+        root.querySelector<HTMLButtonElement>('button[data-tv-active-ep="true"]') ||
+        getRowButtons(root, 'episodes')[0];
+      if (activeEp) {
+        activeEp.focus({ preventScroll: true });
+        activeEp.scrollIntoView({ inline: 'center', block: 'nearest' });
+      }
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [showEpisodePicker]);
+
+  // Auto-focus first mood button when Mood check-in opens
+  useEffect(() => {
+    if (!showMoodCheck) return;
+    const t = window.setTimeout(() => {
+      const first = getRowButtons(containerRef.current, 'moods')[0];
+      first?.focus({ preventScroll: true });
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [showMoodCheck]);
+
+  // Auto-focus active server when mobile Server drawer opens
+  useEffect(() => {
+    if (!showServerMenu) return;
+    const t = window.setTimeout(() => {
+      const first = getRowButtons(containerRef.current, 'servermenu')[0];
+      first?.focus({ preventScroll: true });
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [showServerMenu]);
 
   useEffect(() => {
     if (overlayLockedOpen) {
@@ -209,32 +374,35 @@ export function TvPlayer({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  const handleNextSource = () => {
+  const handleNextSource = useCallback(() => {
     const nextId = getNextSandboxSourceId(activeSource?.id || '', sourceSettings);
     if (nextId) {
       setSourceId(nextId);
       setReloadNonce((n) => n + 1);
     }
-    revealControls();
-  };
+    revealControls(false);
+  }, [activeSource?.id, sourceSettings, revealControls]);
 
-  const handleStepEpisode = (delta: -1 | 1) => {
-    if (isMovie) return;
-    if (delta === -1) {
-      if (episode > 1) {
-        setEpisode((e) => e - 1);
-      } else if (season > 1) {
-        setSeason((s) => s - 1);
-        setEpisode(1);
+  const handleStepEpisode = useCallback(
+    (delta: -1 | 1) => {
+      if (isMovie) return;
+      if (delta === -1) {
+        if (episode > 1) {
+          setEpisode((e) => e - 1);
+        } else if (season > 1) {
+          setSeason((s) => s - 1);
+          setEpisode(1);
+        }
+      } else {
+        setEpisode((e) => e + 1);
       }
-    } else {
-      setEpisode((e) => e + 1);
-    }
-    setAutoNextRemaining(null);
-    revealControls();
-  };
+      setAutoNextRemaining(null);
+      revealControls(false);
+    },
+    [isMovie, episode, season, revealControls]
+  );
 
-  const toggleFullscreen = () => {
+  const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
@@ -242,10 +410,10 @@ export function TvPlayer({
     } else if (el.requestFullscreen) {
       void el.requestFullscreen();
     }
-    revealControls();
-  };
+    revealControls(false);
+  }, [revealControls]);
 
-  const handleFinishEpisode = () => {
+  const handleFinishEpisode = useCallback(() => {
     onMarkEpisodeComplete(item, season, episode);
     setShowMoodCheck(true);
     setShowEpisodePicker(false);
@@ -253,42 +421,179 @@ export function TvPlayer({
     if (!isMovie && profile.autoNextEnabled) {
       setAutoNextRemaining(10);
     }
-  };
+  }, [onMarkEpisodeComplete, item, season, episode, isMovie, profile.autoNextEnabled]);
 
-  // TV remote / keyboard shortcuts (any key wakes floating controls cleanly)
+  const handleBackAction = useCallback(() => {
+    if (showEpisodePicker) {
+      setShowEpisodePicker(false);
+      window.setTimeout(() => {
+        containerRef.current?.querySelector<HTMLButtonElement>('button[data-tv-episodes-btn="true"]')?.focus();
+      }, 30);
+    } else if (showServerMenu) {
+      setShowServerMenu(false);
+      window.setTimeout(() => focusPrimaryControl(), 30);
+    } else if (showMoodCheck) {
+      setShowMoodCheck(false);
+      window.setTimeout(() => focusPrimaryControl(), 30);
+    } else {
+      onClose();
+    }
+  }, [showEpisodePicker, showServerMenu, showMoodCheck, focusPrimaryControl, onClose]);
+
+  // Keyboard & LG Magic Remote arrow/OK/Back navigation (capture phase so focus stays trapped cleanly in player controls)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      revealControls();
+
       const lower = e.key.toLowerCase();
-      if (e.key === 'Escape') {
-        if (showEpisodePicker) {
-          setShowEpisodePicker(false);
-        } else if (showServerMenu) {
-          setShowServerMenu(false);
-        } else if (showMoodCheck) {
-          setShowMoodCheck(false);
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        moveRemoteFocus('left');
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        moveRemoteFocus('right');
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveRemoteFocus('up');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveRemoteFocus('down');
+      } else if (e.key === 'Escape' || e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackAction();
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        if (!controlsVisibleRef.current) {
+          e.preventDefault();
+          revealControls(true);
+        } else if (document.activeElement && containerRef.current?.contains(document.activeElement)) {
+          // Let native button click handle Enter/Space when a button already has focus
+          scheduleHide();
         } else {
-          onClose();
+          e.preventDefault();
+          focusPrimaryControl();
         }
       } else if (lower === 'n') {
         handleNextSource();
       } else if (lower === 'r') {
         setReloadNonce((n) => n + 1);
+        revealControls(false);
       } else if (lower === 'f') {
         toggleFullscreen();
       } else if (lower === 's') {
         setShieldEnabled((v) => !v);
+        revealControls(false);
+      } else if (lower === 'e' && !isMovie) {
+        setShowEpisodePicker((v) => !v);
+        setShowMoodCheck(false);
+        setShowServerMenu(false);
       } else if (e.key === '[' && !isMovie) {
         handleStepEpisode(-1);
       } else if (e.key === ']' && !isMovie) {
         handleStepEpisode(1);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+    window.addEventListener('keydown', onKey, { capture: true });
+    return () => window.removeEventListener('keydown', onKey, { capture: true });
+  }, [
+    moveRemoteFocus,
+    handleBackAction,
+    revealControls,
+    scheduleHide,
+    focusPrimaryControl,
+    handleNextSource,
+    toggleFullscreen,
+    handleStepEpisode,
+    isMovie,
+  ]);
+
+  // Dedicated Xbox Series S / Gamepad polling inside TvPlayer
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    let raf = 0;
+    const tick = () => {
+      const pad = navigator.getGamepads().find((p) => p && p.connected);
+      if (pad) {
+        const now = performance.now();
+        const ax = pad.axes[0] || 0;
+        const ay = pad.axes[1] || 0;
+        const dir: 'up' | 'down' | 'left' | 'right' | null =
+          pad.buttons[12]?.pressed || ay < -0.65
+            ? 'up'
+            : pad.buttons[13]?.pressed || ay > 0.65
+              ? 'down'
+              : pad.buttons[14]?.pressed || ax < -0.65
+                ? 'left'
+                : pad.buttons[15]?.pressed || ax > 0.65
+                  ? 'right'
+                  : null;
+
+        if (dir && now - lastRemoteDirRef.current > 180) {
+          lastRemoteDirRef.current = now;
+          moveRemoteFocus(dir);
+        }
+
+        const prev = lastGamepadBtnRef.current;
+        const press = (key: string, down: boolean, fn: () => void) => {
+          if (down && !prev[key]) fn();
+          prev[key] = down;
+        };
+
+        press('a', Boolean(pad.buttons[0]?.pressed), () => {
+          if (!controlsVisibleRef.current) {
+            revealControls(true);
+            playFocusCue('tick', profile.audioCuesEnabled);
+            return;
+          }
+          const active = document.activeElement as HTMLElement | null;
+          if (active && containerRef.current?.contains(active) && active.tagName === 'BUTTON') {
+            active.click();
+            playFocusCue('select', profile.audioCuesEnabled);
+          } else {
+            focusPrimaryControl();
+          }
+        });
+
+        press('b', Boolean(pad.buttons[1]?.pressed), () => {
+          handleBackAction();
+          playFocusCue('back', profile.audioCuesEnabled);
+        });
+
+        press('x', Boolean(pad.buttons[2]?.pressed), () => {
+          handleNextSource();
+          playFocusCue('select', profile.audioCuesEnabled);
+        });
+
+        press('y', Boolean(pad.buttons[3]?.pressed), () => {
+          if (!isMovie) {
+            setShowEpisodePicker((v) => !v);
+            setShowMoodCheck(false);
+            setShowServerMenu(false);
+          } else if (controlsVisibleRef.current) {
+            setControlsVisible(false);
+          } else {
+            revealControls(true);
+          }
+          playFocusCue('tick', profile.audioCuesEnabled);
+        });
+
+        press('lb', Boolean(pad.buttons[4]?.pressed), () => handleStepEpisode(-1));
+        press('rb', Boolean(pad.buttons[5]?.pressed), () => handleStepEpisode(1));
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [
+    moveRemoteFocus,
+    revealControls,
+    focusPrimaryControl,
+    handleBackAction,
+    handleNextSource,
+    handleStepEpisode,
+    isMovie,
+    profile.audioCuesEnabled,
+  ]);
 
   const chromeEnter = () => {
     hoveringChromeRef.current = true;
@@ -307,7 +612,7 @@ export function TvPlayer({
   return (
     <div
       ref={containerRef}
-      onPointerMove={revealControls}
+      onPointerMove={() => revealControls(false)}
       className="fixed inset-0 z-50 bg-black text-white overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
@@ -336,21 +641,22 @@ export function TvPlayer({
           </p>
           <button
             type="button"
+            data-tv-row="top"
             onClick={onOpenFullControls}
-            className="min-h-[48px] px-6 rounded-full bg-white text-black font-semibold text-sm cursor-pointer"
+            className={`min-h-[48px] px-6 rounded-full bg-white text-black font-semibold text-sm cursor-pointer ${FOCUS_RING}`}
           >
             Open full controls
           </button>
         </div>
       )}
 
-      {/* Subtle Always-Reachable Corner Wake Handles (tiny footprint, never blocks video controls) */}
+      {/* Subtle Corner Wake Handles (always reachable with cursor OR press any remote arrow / OK) */}
       <button
         type="button"
         onClick={onClose}
         aria-label="Back to NightReel"
         className={`absolute top-5 left-6 z-30 w-11 h-11 rounded-full bg-black/55 hover:bg-black/85 border border-white/15 hover:border-cyan-400 text-white flex items-center justify-center cursor-pointer transition-opacity duration-200 ${
-          controlsVisible ? 'opacity-0 pointer-events-none' : 'opacity-45 hover:opacity-100'
+          controlsVisible ? 'opacity-0 pointer-events-none' : 'opacity-50 hover:opacity-100'
         }`}
       >
         <ArrowLeft className="w-5 h-5" aria-hidden="true" />
@@ -358,17 +664,17 @@ export function TvPlayer({
 
       <button
         type="button"
-        onClick={revealControls}
+        onClick={() => revealControls(true)}
         aria-label="Show player controls"
         className={`absolute top-5 right-6 z-30 h-11 px-3.5 rounded-full bg-black/55 hover:bg-black/85 border border-white/15 hover:border-cyan-400 text-white/90 text-xs font-semibold flex items-center gap-2 cursor-pointer transition-opacity duration-200 ${
-          controlsVisible ? 'opacity-0 pointer-events-none' : 'opacity-50 hover:opacity-100'
+          controlsVisible ? 'opacity-0 pointer-events-none' : 'opacity-55 hover:opacity-100'
         }`}
       >
         <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
         Controls
       </button>
 
-      {/* Top Netflix-Style Gradient Overlay (pointer-events-none on wrapper so video stays 100% clickable) */}
+      {/* Top Netflix-Style Gradient Overlay */}
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/90 via-black/45 to-transparent px-6 sm:px-9 pt-5 pb-14 transition-[opacity,transform] duration-200 ease-out will-change-transform ${
           controlsVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
@@ -383,9 +689,10 @@ export function TvPlayer({
           >
             <button
               type="button"
+              data-tv-row="top"
               onClick={onClose}
               aria-label="Back"
-              className="w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 focus-visible:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer"
+              className={`w-12 h-12 rounded-full bg-black/50 hover:bg-white/15 text-white flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
             >
               <ArrowLeft className="w-6 h-6" aria-hidden="true" />
             </button>
@@ -405,6 +712,9 @@ export function TvPlayer({
                     {currentEpMeta?.title ? `  ${currentEpMeta.title}` : ''}
                   </span>
                 )}
+                <span className="hidden lg:inline text-white/45 ml-3">
+                  Arrows / D-pad move · OK select · X server{!isMovie ? ' · Y episodes' : ''} · Esc / B back
+                </span>
               </p>
             </div>
           </div>
@@ -415,9 +725,8 @@ export function TvPlayer({
             onPointerLeave={chromeLeave}
             className="pointer-events-auto flex items-center gap-2 shrink-0"
           >
-            {/* Compact Sandbox Server Pill Strip */}
             <div
-              className="hidden md:flex items-center rounded-full bg-black/55 border border-white/15 p-1 gap-0.5"
+              className="hidden md:flex items-center rounded-full bg-black/55 border border-white/15 p-1 gap-1"
               role="group"
               aria-label="Sandboxed TV servers"
             >
@@ -427,13 +736,15 @@ export function TvPlayer({
                   <button
                     key={src.id}
                     type="button"
+                    data-tv-row="top"
+                    data-tv-active-source={active ? 'true' : undefined}
                     onClick={() => {
                       setSourceId(src.id);
                       setReloadNonce((n) => n + 1);
-                      revealControls();
+                      revealControls(false);
                     }}
                     aria-pressed={active}
-                    className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${FOCUS_RING} ${
                       active
                         ? 'bg-white text-black'
                         : 'text-white/80 hover:text-white hover:bg-white/10'
@@ -451,16 +762,16 @@ export function TvPlayer({
               })}
             </div>
 
-            {/* Mobile/Compact Server Switcher Button */}
             <button
               type="button"
+              data-tv-row="top"
               onClick={() => {
                 setShowServerMenu((v) => !v);
                 setShowEpisodePicker(false);
                 setShowMoodCheck(false);
               }}
               aria-expanded={showServerMenu}
-              className="md:hidden min-h-[44px] px-3.5 rounded-full bg-black/60 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+              className={`md:hidden min-h-[44px] px-3.5 rounded-full bg-black/60 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
             >
               <Shield className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
               {activeSource?.label}
@@ -468,23 +779,25 @@ export function TvPlayer({
 
             <button
               type="button"
+              data-tv-row="top"
               onClick={() => {
                 setReloadNonce((n) => n + 1);
-                revealControls();
+                revealControls(false);
               }}
               aria-label="Reload video"
               title="Reload video (R)"
-              className="w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
+              className={`w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
             >
               <RotateCw className="w-5 h-5" aria-hidden="true" />
             </button>
 
             <button
               type="button"
+              data-tv-row="top"
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title="Fullscreen (F)"
-              className="w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer"
+              className={`w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
             >
               {isFullscreen ? (
                 <Minimize2 className="w-5 h-5" aria-hidden="true" />
@@ -495,6 +808,7 @@ export function TvPlayer({
 
             <button
               type="button"
+              data-tv-row="top"
               onClick={() => {
                 setShowEpisodePicker(false);
                 setShowServerMenu(false);
@@ -504,7 +818,7 @@ export function TvPlayer({
               }}
               aria-label="Hide controls"
               title="Hide controls"
-              className="w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center cursor-pointer"
+              className={`w-11 h-11 rounded-full bg-black/50 hover:bg-white/15 text-white/80 hover:text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -521,6 +835,7 @@ export function TvPlayer({
             <span>{activeSource?.label} prefers TMDB IDs.</span>
             <button
               type="button"
+              data-tv-row="top"
               onClick={() => {
                 const pm = sandboxSources.find((s) => s.supportsImdb);
                 if (pm) {
@@ -530,7 +845,7 @@ export function TvPlayer({
                   handleNextSource();
                 }
               }}
-              className="px-3 py-1 rounded-full bg-amber-300 text-black font-semibold text-xs cursor-pointer"
+              className={`px-3 py-1 rounded-full bg-amber-300 text-black font-semibold text-xs cursor-pointer ${FOCUS_RING}`}
             >
               Switch to VidSrc PM
             </button>
@@ -551,12 +866,13 @@ export function TvPlayer({
               <button
                 key={src.id}
                 type="button"
+                data-tv-row="servermenu"
                 onClick={() => {
                   setSourceId(src.id);
                   setReloadNonce((n) => n + 1);
                   setShowServerMenu(false);
                 }}
-                className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold flex items-center justify-between gap-2 cursor-pointer ${FOCUS_RING} ${
                   active ? 'bg-white text-black' : 'text-white/90 hover:bg-white/10'
                 }`}
               >
@@ -590,11 +906,12 @@ export function TvPlayer({
                   <button
                     key={sNum}
                     type="button"
+                    data-tv-row="seasons"
                     onClick={() => {
                       setSeason(sNum);
                       setEpisode(1);
                     }}
-                    className={`min-h-[40px] px-4 rounded-full text-sm font-semibold cursor-pointer ${
+                    className={`min-h-[40px] px-4 rounded-full text-sm font-semibold cursor-pointer ${FOCUS_RING} ${
                       season === sNum
                         ? 'bg-white text-black'
                         : 'bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
@@ -606,15 +923,16 @@ export function TvPlayer({
               </div>
               <button
                 type="button"
-                onClick={() => setShowEpisodePicker(false)}
+                data-tv-row="seasons"
+                onClick={handleBackAction}
                 aria-label="Close episodes"
-                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+                className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+            <div className="flex items-stretch gap-2.5 overflow-x-auto py-2 px-2">
               {episodeNumbers.map((epNum) => {
                 const watched = Boolean(itemState?.watchedEpisodes?.[`${season}-${epNum}`]);
                 const active = episode === epNum;
@@ -623,11 +941,16 @@ export function TvPlayer({
                   <button
                     key={epNum}
                     type="button"
+                    data-tv-row="episodes"
+                    data-tv-active-ep={active ? 'true' : undefined}
                     onClick={() => {
                       setEpisode(epNum);
                       setShowEpisodePicker(false);
+                      window.setTimeout(() => {
+                        containerRef.current?.querySelector<HTMLButtonElement>('button[data-tv-episodes-btn="true"]')?.focus();
+                      }, 30);
                     }}
-                    className={`min-h-[56px] px-4 rounded-xl text-left flex flex-col justify-center shrink-0 cursor-pointer border ${
+                    className={`min-h-[56px] px-4 rounded-xl text-left flex flex-col justify-center shrink-0 cursor-pointer border ${FOCUS_RING} ${
                       epInfo?.title ? 'min-w-[168px] max-w-[220px]' : 'min-w-[78px] items-center'
                     } ${
                       active
@@ -666,27 +989,28 @@ export function TvPlayer({
             onPointerLeave={chromeLeave}
             className="pointer-events-auto mb-4 rounded-2xl bg-[#101012]/95 border border-white/15 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 max-w-4xl shadow-2xl"
           >
-            <p className="text-sm font-semibold text-white">
-              How was {item.title}?
-            </p>
+            <p className="text-sm font-semibold text-white">How was {item.title}?</p>
             <div className="flex flex-wrap items-center gap-2">
               {QUICK_MOODS.map((m) => (
                 <button
                   key={m}
                   type="button"
+                  data-tv-row="moods"
                   onClick={() => {
                     onSaveMoodCheckIn(item, m, m === 'Loved it' ? 9 : m === 'Meh' ? 5 : undefined);
                     setShowMoodCheck(false);
+                    window.setTimeout(() => focusPrimaryControl(), 30);
                   }}
-                  className="min-h-[40px] px-4 rounded-full bg-white/10 hover:bg-white hover:text-black text-sm font-medium text-white cursor-pointer"
+                  className={`min-h-[40px] px-4 rounded-full bg-white/10 hover:bg-white hover:text-black text-sm font-medium text-white cursor-pointer ${FOCUS_RING}`}
                 >
                   {m}
                 </button>
               ))}
               <button
                 type="button"
-                onClick={() => setShowMoodCheck(false)}
-                className="min-h-[40px] px-3 text-sm text-white/60 hover:text-white cursor-pointer"
+                data-tv-row="moods"
+                onClick={handleBackAction}
+                className={`min-h-[40px] px-3 rounded-full text-sm text-white/60 hover:text-white cursor-pointer ${FOCUS_RING}`}
               >
                 Skip
               </button>
@@ -706,9 +1030,10 @@ export function TvPlayer({
             >
               <button
                 type="button"
+                data-tv-row="bottom"
                 onClick={() => handleStepEpisode(-1)}
                 disabled={season === 1 && episode === 1}
-                className="min-h-[42px] px-4 rounded-full hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-sm font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+                className={`min-h-[42px] px-4 rounded-full hover:bg-white/15 disabled:opacity-35 disabled:pointer-events-none text-sm font-semibold text-white flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
               >
                 <ChevronLeft className="w-5 h-5" aria-hidden="true" />
                 Prev
@@ -716,13 +1041,15 @@ export function TvPlayer({
 
               <button
                 type="button"
+                data-tv-row="bottom"
+                data-tv-episodes-btn="true"
                 onClick={() => {
                   setShowEpisodePicker((v) => !v);
                   setShowMoodCheck(false);
                   setShowServerMenu(false);
                 }}
                 aria-expanded={showEpisodePicker}
-                className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 cursor-pointer ${
+                className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 cursor-pointer ${FOCUS_RING} ${
                   showEpisodePicker
                     ? 'bg-white text-black'
                     : 'hover:bg-white/15 text-white'
@@ -734,8 +1061,9 @@ export function TvPlayer({
 
               <button
                 type="button"
+                data-tv-row="bottom"
                 onClick={() => handleStepEpisode(1)}
-                className="min-h-[42px] px-4 rounded-full bg-white hover:bg-white/85 text-black text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
+                className={`min-h-[42px] px-4 rounded-full bg-white hover:bg-white/85 text-black text-sm font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
               >
                 Next Ep
                 <ChevronRight className="w-5 h-5" aria-hidden="true" />
@@ -750,12 +1078,13 @@ export function TvPlayer({
           >
             <button
               type="button"
+              data-tv-row="bottom"
               onClick={() => {
                 setShieldEnabled((v) => !v);
-                revealControls();
+                revealControls(false);
               }}
               aria-pressed={shieldEnabled}
-              className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${FOCUS_RING} ${
                 shieldEnabled
                   ? 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                   : 'text-white/75 hover:text-white hover:bg-white/10'
@@ -771,8 +1100,9 @@ export function TvPlayer({
 
             <button
               type="button"
+              data-tv-row="bottom"
               onClick={handleFinishEpisode}
-              className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              className={`min-h-[42px] px-4 rounded-full text-sm font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer ${FOCUS_RING} ${
                 currentEpWatched
                   ? 'bg-white/15 text-emerald-300'
                   : 'hover:bg-white/15 text-white'
@@ -784,8 +1114,9 @@ export function TvPlayer({
 
             <button
               type="button"
+              data-tv-row="bottom"
               onClick={onOpenFullControls}
-              className="min-h-[42px] px-4 rounded-full hover:bg-white/15 text-sm font-medium text-white/85 hover:text-white flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              className={`min-h-[42px] px-4 rounded-full hover:bg-white/15 text-sm font-medium text-white/85 hover:text-white flex items-center gap-2 whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
             >
               <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
               Full controls
@@ -807,7 +1138,7 @@ export function TvPlayer({
           <button
             type="button"
             onClick={onCancelSyncTimer}
-            className="min-h-[48px] px-6 rounded-full bg-white text-black text-sm font-semibold cursor-pointer"
+            className={`min-h-[48px] px-6 rounded-full bg-white text-black text-sm font-semibold cursor-pointer ${FOCUS_RING}`}
           >
             Dismiss timer
           </button>
@@ -829,8 +1160,9 @@ export function TvPlayer({
             {nextSource && (
               <button
                 type="button"
+                data-tv-row="fallback"
                 onClick={handleNextSource}
-                className="min-h-[44px] px-4 rounded-full bg-white hover:bg-white/85 text-black font-semibold text-sm flex items-center gap-2 cursor-pointer"
+                className={`min-h-[44px] px-4 rounded-full bg-white hover:bg-white/85 text-black font-semibold text-sm flex items-center gap-2 cursor-pointer ${FOCUS_RING}`}
               >
                 <SkipForward className="w-4 h-4" aria-hidden="true" />
                 Try {nextSource.label}
@@ -838,8 +1170,9 @@ export function TvPlayer({
             )}
             <button
               type="button"
+              data-tv-row="fallback"
               onClick={() => setStalled(false)}
-              className="min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 text-sm text-white cursor-pointer"
+              className={`min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 text-sm text-white cursor-pointer ${FOCUS_RING}`}
             >
               Keep waiting
             </button>
@@ -862,19 +1195,21 @@ export function TvPlayer({
           </div>
           <button
             type="button"
+            data-tv-row="autonext"
             onClick={() => {
               setAutoNextRemaining(null);
               setEpisode((ep) => ep + 1);
             }}
-            className="min-h-[44px] px-5 rounded-full bg-white hover:bg-white/85 text-black font-semibold text-sm cursor-pointer"
+            className={`min-h-[44px] px-5 rounded-full bg-white hover:bg-white/85 text-black font-semibold text-sm cursor-pointer ${FOCUS_RING}`}
           >
             Play now
           </button>
           <button
             type="button"
+            data-tv-row="autonext"
             onClick={() => setAutoNextRemaining(null)}
             aria-label="Cancel auto-next"
-            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
+            className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>

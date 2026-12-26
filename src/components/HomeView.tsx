@@ -1,4 +1,4 @@
-import { Play, RefreshCw, Shuffle, BarChart3, Clock, BookOpen } from 'lucide-react';
+import { Play, RefreshCw, Shuffle, BarChart3, Clock, BookOpen, Tv } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
 import { MediaCard } from './MediaCard';
 import { computeEpisodeProgress, formatTimestamp } from '../utils/stats';
@@ -19,6 +19,7 @@ interface HomeViewProps {
   onRefreshForYou: () => void;
   onOpenTonightPick: () => void;
   onOpenJournal?: () => void;
+  onEnterTvMode?: () => void;
   onNavigate: (tab: NavTab) => void;
 }
 
@@ -35,6 +36,7 @@ export function HomeView({
   onRefreshForYou,
   onOpenTonightPick,
   onOpenJournal,
+  onEnterTvMode,
   onNavigate,
 }: HomeViewProps) {
   const continueItems = Object.values(itemStates)
@@ -123,10 +125,20 @@ export function HomeView({
             <button
               type="button"
               onClick={() => onNavigate('discover')}
-              className="min-h-[46px] px-4 py-2.5 rounded-lg bg-[#162032] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-slate-500 whitespace-nowrap"
+              className="min-h-[46px] px-4 py-2.5 rounded-lg bg-[#162032] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-slate-500 whitespace-nowrap cursor-pointer"
             >
               Browse catalog
             </button>
+            {onEnterTvMode && (
+              <button
+                type="button"
+                onClick={onEnterTvMode}
+                className="min-h-[46px] px-4 py-2.5 rounded-lg bg-cyan-400/15 border border-cyan-400/60 text-cyan-200 text-sm font-semibold hover:bg-cyan-400 hover:text-slate-950 flex items-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <Tv className="w-4 h-4 shrink-0" aria-hidden="true" />
+                TV Mode
+              </button>
+            )}
           </div>
         </div>
       </section>

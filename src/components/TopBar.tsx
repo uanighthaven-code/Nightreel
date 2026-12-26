@@ -62,10 +62,11 @@ export function TopBar({
               type="button"
               onClick={onEnterTvMode}
               aria-label="Enter TV Mode"
-              className="hidden sm:flex min-h-[46px] px-3.5 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 hover:bg-[#162032] items-center gap-2 text-sm font-medium text-cyan-300 whitespace-nowrap shrink-0"
+              className="flex min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-cyan-400/15 border border-cyan-400/60 hover:bg-cyan-400 hover:text-slate-950 items-center gap-2 text-sm font-semibold text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Tv className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>TV Mode</span>
+              <span className="hidden xs:inline sm:inline">TV Mode</span>
+              <span className="sm:hidden">TV</span>
             </button>
           )}
           <button
