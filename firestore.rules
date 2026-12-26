@@ -1,0 +1,420 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalStringBounded(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumberBounded(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isStringListBounded(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || val[0] is string);
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function memberPath(roomId, uid) {
+      return /databases/$(database)/documents/rooms/$(roomId)/members/$(uid);
+    }
+
+    function isRoomOwner(roomId) {
+      return isSignedIn() && exists(roomPath(roomId)) && get(roomPath(roomId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn() && (
+        exists(memberPath(roomId, request.auth.uid)) ||
+        (exists(roomPath(roomId)) && get(roomPath(roomId)).data.ownerUid == request.auth.uid)
+      );
+    }
+
+    function isValidSyncTimer(data) {
+      return !('syncTimer' in data) || data.syncTimer == null || (
+        data.syncTimer is map &&
+        data.syncTimer.keys().hasOnly(['itemId', 'title', 'season', 'episode', 'targetEpochMs', 'startedByProfileId']) &&
+        isStringBounded(data.syncTimer.itemId, 1, 128) &&
+        data.syncTimer.targetEpochMs is number
+      );
+    }
+
+    function isValidRoom(data, roomId) {
+      return data is map &&
+        data.keys().hasAll(['id', 'name', 'mode', 'ownerUid', 'shareCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'mode', 'ownerUid', 'shareCode', 'syncTimer', 'createdAt', 'updatedAt']) &&
+        data.id == roomId &&
+        isValidId(data.id) &&
+        isStringBounded(data.name, 1, 80) &&
+        data.mode in ['solo', 'shared'] &&
+        isValidId(data.ownerUid) &&
+        data.shareCode is string && data.shareCode.matches('^[A-Z0-9]{4,16}$') &&
+        isValidSyncTimer(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMember(data, memberUid) {
+      return data is map &&
+        data.keys().hasAll(['uid', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'createdAt']) &&
+        data.uid == memberUid &&
+        isValidId(data.uid) &&
+        data.role in ['owner', 'member'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLastPlayed(data) {
+      return !('lastPlayed' in data) || data.lastPlayed == null || (
+        data.lastPlayed is map &&
+        data.lastPlayed.keys().hasOnly(['itemId', 'title', 'type', 'posterUrl', 'season', 'episode', 'timestampSec', 'updatedAt']) &&
+        isStringBounded(data.lastPlayed.itemId, 1, 128)
+      );
+    }
+
+    function isValidProfile(data, roomId, profileId) {
+      return data is map &&
+        data.keys().hasAll(['id', 'roomId', 'ownerUid', 'name', 'avatarGlyph', 'avatarColor', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'ownerUid', 'name', 'avatarGlyph', 'avatarColor',
+          'pinHash', 'favoriteGenres', 'preferredMaxRuntime', 'audioCuesEnabled',
+          'autoNextEnabled', 'theaterDimLevel', 'lastPlayed', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == profileId &&
+        data.roomId == roomId &&
+        isValidId(data.id) &&
+        isValidId(data.roomId) &&
+        isValidId(data.ownerUid) &&
+        isStringBounded(data.name, 1, 60) &&
+        isStringBounded(data.avatarGlyph, 1, 8) &&
+        isStringBounded(data.avatarColor, 1, 32) &&
+        isOptionalStringBounded(data, 'pinHash', 128) &&
+        (!('favoriteGenres' in data) || isStringListBounded(data.favoriteGenres, 20)) &&
+        isOptionalNumberBounded(data, 'preferredMaxRuntime', 0, 600) &&
+        (!('audioCuesEnabled' in data) || data.audioCuesEnabled is bool) &&
+        (!('autoNextEnabled' in data) || data.autoNextEnabled is bool) &&
+        isOptionalNumberBounded(data, 'theaterDimLevel', 0, 90) &&
+        isValidLastPlayed(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfileItem(data, roomId, profileId, itemId) {
+      return data is map &&
+        data.keys().hasAll(['itemId', 'roomId', 'profileId', 'ownerUid', 'title', 'type', 'status', 'priority', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'itemId', 'roomId', 'profileId', 'ownerUid', 'title', 'type', 'year', 'runtimeMin',
+          'genres', 'posterUrl', 'ratingAvg', 'tmdbId', 'imdbId', 'status', 'priority',
+          'vibeTags', 'rating', 'loved', 'reactionMood', 'notes', 'episodeNotes',
+          'watchedEpisodes', 'lastSeason', 'lastEpisode', 'lastSourceId', 'completedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.itemId == itemId &&
+        data.roomId == roomId &&
+        data.profileId == profileId &&
+        isValidId(data.itemId) &&
+        isValidId(data.roomId) &&
+        isValidId(data.profileId) &&
+        isValidId(data.ownerUid) &&
+        isStringBounded(data.title, 1, 200) &&
+        data.type in ['movie', 'tv', 'anime'] &&
+        data.status in ['watchlist', 'watching', 'completed', 'dismissed'] &&
+        data.priority in ['high', 'normal', 'someday'] &&
+        isOptionalNumberBounded(data, 'year', 1888, 2100) &&
+        isOptionalNumberBounded(data, 'runtimeMin', 0, 1200) &&
+        (!('genres' in data) || isStringListBounded(data.genres, 15)) &&
+        isOptionalStringBounded(data, 'posterUrl', 512) &&
+        isOptionalNumberBounded(data, 'ratingAvg', 0, 10) &&
+        isOptionalStringBounded(data, 'tmdbId', 40) &&
+        isOptionalStringBounded(data, 'imdbId', 40) &&
+        (!('vibeTags' in data) || isStringListBounded(data.vibeTags, 12)) &&
+        isOptionalNumberBounded(data, 'rating', 1, 10) &&
+        (!('loved' in data) || data.loved is bool) &&
+        isOptionalStringBounded(data, 'reactionMood', 40) &&
+        isOptionalStringBounded(data, 'notes', 4000) &&
+        (!('episodeNotes' in data) || (data.episodeNotes is map && data.episodeNotes.size() <= 300)) &&
+        (!('watchedEpisodes' in data) || (data.watchedEpisodes is map && data.watchedEpisodes.size() <= 500)) &&
+        isOptionalNumberBounded(data, 'lastSeason', 0, 200) &&
+        isOptionalNumberBounded(data, 'lastEpisode', 0, 2000) &&
+        isOptionalStringBounded(data, 'lastSourceId', 64) &&
+        isOptionalStringBounded(data, 'completedAt', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCollection(data, roomId, profileId, collectionId) {
+      return data is map &&
+        data.keys().hasAll(['id', 'roomId', 'profileId', 'ownerUid', 'name', 'itemIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'roomId', 'profileId', 'ownerUid', 'name', 'itemIds', 'createdAt', 'updatedAt']) &&
+        data.id == collectionId &&
+        data.roomId == roomId &&
+        data.profileId == profileId &&
+        isValidId(data.ownerUid) &&
+        isStringBounded(data.name, 1, 80) &&
+        isStringListBounded(data.itemIds, 200) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomEntry(data, roomId, entryId) {
+      return data is map &&
+        data.keys().hasAll(['id', 'roomId', 'ownerUid', 'title', 'type', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'ownerUid', 'title', 'type', 'year', 'runtimeMin',
+          'genres', 'cast', 'directors', 'studio', 'overview', 'posterUrl',
+          'tmdbId', 'imdbId', 'customEmbedUrl', 'triggerWarnings', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == entryId &&
+        data.roomId == roomId &&
+        isValidId(data.ownerUid) &&
+        isStringBounded(data.title, 1, 200) &&
+        data.type in ['movie', 'tv', 'anime'] &&
+        isOptionalNumberBounded(data, 'year', 1888, 2100) &&
+        isOptionalNumberBounded(data, 'runtimeMin', 0, 1200) &&
+        (!('genres' in data) || isStringListBounded(data.genres, 15)) &&
+        (!('cast' in data) || isStringListBounded(data.cast, 30)) &&
+        (!('directors' in data) || isStringListBounded(data.directors, 10)) &&
+        isOptionalStringBounded(data, 'studio', 120) &&
+        isOptionalStringBounded(data, 'overview', 4000) &&
+        isOptionalStringBounded(data, 'posterUrl', 512) &&
+        isOptionalStringBounded(data, 'tmdbId', 40) &&
+        isOptionalStringBounded(data, 'imdbId', 40) &&
+        isOptionalStringBounded(data, 'customEmbedUrl', 512) &&
+        (!('triggerWarnings' in data) || isStringListBounded(data.triggerWarnings, 15)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSourceSettings(data, roomId, profileId) {
+      return data is map &&
+        data.keys().hasAll(['roomId', 'profileId', 'ownerUid', 'disabledSourceIds', 'customTemplates', 'proxyPrefix', 'preferredOrder', 'updatedAt']) &&
+        data.keys().hasOnly(['roomId', 'profileId', 'ownerUid', 'disabledSourceIds', 'customTemplates', 'proxyPrefix', 'preferredOrder', 'updatedAt']) &&
+        data.roomId == roomId &&
+        data.profileId == profileId &&
+        isValidId(data.ownerUid) &&
+        isStringListBounded(data.disabledSourceIds, 40) &&
+        data.customTemplates is list && data.customTemplates.size() <= 15 &&
+        isStringBounded(data.proxyPrefix, 0, 300) &&
+        isStringListBounded(data.preferredOrder, 40) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshot(data, snapshotId) {
+      return data is map &&
+        data.keys().hasAll(['id', 'ownerUid', 'title', 'itemCount', 'payloadItems', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'title', 'itemCount', 'payloadItems', 'createdAt']) &&
+        data.id == snapshotId &&
+        isValidId(data.ownerUid) &&
+        isStringBounded(data.title, 1, 120) &&
+        data.itemCount is number && data.itemCount >= 0 && data.itemCount <= 250 &&
+        data.payloadItems is list && data.payloadItems.size() <= 250 &&
+        data.createdAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn() && (existing().ownerUid == request.auth.uid || exists(memberPath(roomId, request.auth.uid)));
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isVerified() &&
+        isValidId(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (existing().ownerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mode', 'shareCode', 'syncTimer', 'updatedAt'])) ||
+          (exists(memberPath(roomId, request.auth.uid)) && incoming().diff(existing()).affectedKeys().hasOnly(['syncTimer', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(roomId) && existing().ownerUid == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isValidId(roomId) && isValidId(memberUid) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isVerified() &&
+          isValidId(roomId) && isValidId(memberUid) &&
+          isValidRoomMember(incoming(), memberUid) &&
+          incoming().createdAt == request.time &&
+          (
+            (memberUid == request.auth.uid && incoming().role == 'owner' && existsAfter(roomPath(roomId)) && getAfter(roomPath(roomId)).data.ownerUid == request.auth.uid) ||
+            (isRoomOwner(roomId) && incoming().role == 'member')
+          );
+        allow delete: if isVerified() && isValidId(roomId) && isValidId(memberUid) && (isRoomOwner(roomId) || memberUid == request.auth.uid);
+      }
+
+      match /profiles/{profileId} {
+        allow get: if isValidId(roomId) && isValidId(profileId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isVerified() &&
+          isValidId(roomId) && isValidId(profileId) &&
+          isValidProfile(incoming(), roomId, profileId) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isRoomMember(roomId);
+        allow update: if isVerified() &&
+          isValidId(roomId) && isValidId(profileId) &&
+          isValidProfile(incoming(), roomId, profileId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().roomId == existing().roomId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isRoomMember(roomId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'avatarGlyph', 'avatarColor', 'pinHash', 'favoriteGenres',
+            'preferredMaxRuntime', 'audioCuesEnabled', 'autoNextEnabled',
+            'theaterDimLevel', 'lastPlayed', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(roomId) && isValidId(profileId) && isRoomMember(roomId);
+
+        match /items/{itemId} {
+          allow get: if isValidId(roomId) && isValidId(profileId) && isValidId(itemId) && isRoomMember(roomId);
+          allow list: if isValidId(roomId) && isValidId(profileId) && isRoomMember(roomId);
+          allow create: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) && isValidId(itemId) &&
+            isValidProfileItem(incoming(), roomId, profileId, itemId) &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId);
+          allow update: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) && isValidId(itemId) &&
+            isValidProfileItem(incoming(), roomId, profileId, itemId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().roomId == existing().roomId &&
+            incoming().profileId == existing().profileId &&
+            incoming().itemId == existing().itemId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'type', 'year', 'runtimeMin', 'genres', 'posterUrl', 'ratingAvg',
+              'tmdbId', 'imdbId', 'status', 'priority', 'vibeTags', 'rating', 'loved',
+              'reactionMood', 'notes', 'episodeNotes', 'watchedEpisodes', 'lastSeason',
+              'lastEpisode', 'lastSourceId', 'completedAt', 'updatedAt'
+            ]);
+          allow delete: if isVerified() && isValidId(roomId) && isValidId(profileId) && isValidId(itemId) && isRoomMember(roomId);
+        }
+
+        match /collections/{collectionId} {
+          allow get: if isValidId(roomId) && isValidId(profileId) && isValidId(collectionId) && isRoomMember(roomId);
+          allow list: if isValidId(roomId) && isValidId(profileId) && isRoomMember(roomId);
+          allow create: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) && isValidId(collectionId) &&
+            isValidCollection(incoming(), roomId, profileId, collectionId) &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId);
+          allow update: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) && isValidId(collectionId) &&
+            isValidCollection(incoming(), roomId, profileId, collectionId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().roomId == existing().roomId &&
+            incoming().profileId == existing().profileId &&
+            incoming().id == existing().id &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'itemIds', 'updatedAt']);
+          allow delete: if isVerified() && isValidId(roomId) && isValidId(profileId) && isValidId(collectionId) && isRoomMember(roomId);
+        }
+
+        match /settings/sources {
+          allow get: if isValidId(roomId) && isValidId(profileId) && isRoomMember(roomId);
+          allow create: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) &&
+            isValidSourceSettings(incoming(), roomId, profileId) &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId);
+          allow update: if isVerified() &&
+            isValidId(roomId) && isValidId(profileId) &&
+            isValidSourceSettings(incoming(), roomId, profileId) &&
+            incoming().ownerUid == existing().ownerUid &&
+            incoming().roomId == existing().roomId &&
+            incoming().profileId == existing().profileId &&
+            incoming().updatedAt == request.time &&
+            isRoomMember(roomId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['disabledSourceIds', 'customTemplates', 'proxyPrefix', 'preferredOrder', 'updatedAt']);
+        }
+      }
+
+      match /customEntries/{entryId} {
+        allow get: if isValidId(roomId) && isValidId(entryId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isVerified() &&
+          isValidId(roomId) && isValidId(entryId) &&
+          isValidCustomEntry(incoming(), roomId, entryId) &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isRoomMember(roomId);
+        allow update: if isVerified() &&
+          isValidId(roomId) && isValidId(entryId) &&
+          isValidCustomEntry(incoming(), roomId, entryId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().roomId == existing().roomId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isRoomMember(roomId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'type', 'year', 'runtimeMin', 'genres', 'cast', 'directors',
+            'studio', 'overview', 'posterUrl', 'tmdbId', 'imdbId', 'customEmbedUrl',
+            'triggerWarnings', 'updatedAt'
+          ]);
+        allow delete: if isVerified() && isValidId(roomId) && isValidId(entryId) && isRoomMember(roomId);
+      }
+    }
+
+    match /snapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId);
+      allow create: if isVerified() &&
+        isValidId(snapshotId) &&
+        isValidSnapshot(incoming(), snapshotId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow delete: if isVerified() && isValidId(snapshotId) && existing().ownerUid == request.auth.uid;
+    }
+  }
+}

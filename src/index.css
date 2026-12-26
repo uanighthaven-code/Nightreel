@@ -1,0 +1,87 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-nr-bg: #0A0F1A;
+  --color-nr-surface: #111827;
+  --color-nr-elevated: #162032;
+  --color-nr-border: #1F2D45;
+  --color-nr-accent: #22D3EE;
+  --color-nr-accent-hover: #67E8F9;
+  --color-nr-text: #F1F5F9;
+  --color-nr-muted: #94A3B8;
+  --color-nr-dim: #64748B;
+}
+
+:root {
+  color-scheme: dark;
+  --nr-bg: #0A0F1A;
+  --nr-surface: #111827;
+  --nr-elevated: #162032;
+  --nr-border: #1F2D45;
+  --nr-accent: #22D3EE;
+}
+
+html,
+body {
+  background-color: var(--nr-bg);
+  color: #F1F5F9;
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  letter-spacing: 0.008em;
+}
+
+h1, h2, h3, .font-display {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+/* Crisp Xbox / TV D-pad focus rings */
+:focus-visible {
+  outline: 3px solid #22D3EE;
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+button, a, select, input, textarea {
+  transition: background-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              border-color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              color 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              opacity 140ms cubic-bezier(0.16, 1, 0.3, 1),
+              transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Quiet slim scrollbar matching midnight slate */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0A0F1A;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1F2D45;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

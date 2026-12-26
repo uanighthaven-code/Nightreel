@@ -1,0 +1,6 @@
+{
+  "name": "NightReel",
+  "description": "Fast, ad-free, TV- and Xbox-friendly movie, TV, and anime hub with shared watchlists, swappable unsandboxed playback sources, smart recommendations, and live cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

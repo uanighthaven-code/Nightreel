@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "A solo or shared household space holding profiles, watchlists, custom entries, and optional press-play-together timer state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["solo", "shared"] },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "shareCode": { "type": "string", "maxLength": 16, "pattern": "^[A-Z0-9]{4,16}$" },
+        "syncTimer": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "mode", "ownerUid", "shareCode", "createdAt", "updatedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Membership record authorizing a user UID inside a room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Viewer profile inside a room with avatar color, optional PIN hash, preferences, and last played marker.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarGlyph": { "type": "string", "maxLength": 8 },
+        "avatarColor": { "type": "string", "maxLength": 32 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "favoriteGenres": { "type": "array" },
+        "preferredMaxRuntime": { "type": "number" },
+        "audioCuesEnabled": { "type": "boolean" },
+        "autoNextEnabled": { "type": "boolean" },
+        "theaterDimLevel": { "type": "number" },
+        "lastPlayed": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "ownerUid", "name", "avatarGlyph", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "ProfileItemState": {
+      "title": "ProfileItemState",
+      "description": "Per-profile watchlist status, priority, vibe tags, episode progress, notes, ratings, and last working source.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["movie", "tv", "anime"] },
+        "status": { "type": "string", "enum": ["watchlist", "watching", "completed", "dismissed"] },
+        "priority": { "type": "string", "enum": ["high", "normal", "someday"] },
+        "vibeTags": { "type": "array" },
+        "rating": { "type": "number" },
+        "loved": { "type": "boolean" },
+        "reactionMood": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "lastSeason": { "type": "number" },
+        "lastEpisode": { "type": "number" },
+        "lastSourceId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "roomId", "profileId", "ownerUid", "title", "type", "status", "priority", "createdAt", "updatedAt"]
+    },
+    "CustomEntry": {
+      "title": "CustomEntry",
+      "description": "Manually added movie, TV show, or anime record inside a room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["movie", "tv", "anime"] },
+        "year": { "type": "number" },
+        "runtimeMin": { "type": "number" },
+        "overview": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "ownerUid", "title", "type", "createdAt", "updatedAt"]
+    },
+    "SharedSnapshot": {
+      "title": "SharedSnapshot",
+      "description": "Read-only shareable watchlist snapshot accessible only by direct snapshot ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "itemCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "title", "itemCount", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Room root documents owned by creator and shared via members subcollection."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Authorized member records for each room."
+    },
+    "/rooms/{roomId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Viewer profiles inside a room."
+    },
+    "/rooms/{roomId}/profiles/{profileId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ProfileItemState" },
+      "description": "Per-profile watchlist, watched history, notes, ratings, and episode progress."
+    },
+    "/rooms/{roomId}/customEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CustomEntry" },
+      "description": "Room-scoped manual movie/TV/anime entries."
+    },
+    "/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SharedSnapshot" },
+      "description": "Shareable read-only watchlist snapshots fetched by exact ID."
+    }
+  }
+}

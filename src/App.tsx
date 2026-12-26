@@ -1,0 +1,1179 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { auth, db, googleProvider, testFirestoreConnection } from './lib/firebase';
+import {
+  customEntryToMediaItem,
+  fetchDiscoverCatalog,
+  fetchItemDetails,
+  fetchUpcomingSchedule,
+  searchCatalog,
+} from './lib/catalog';
+import {
+  loadCloudRoomsForUser,
+  loadLocalStore,
+  publishSnapshotToCloud,
+  saveLocalStore,
+  syncCollection,
+  syncCreateRoom,
+  syncCustomEntry,
+  syncDeleteProfile,
+  syncDeleteProfileItem,
+  syncProfile,
+  syncProfileItem,
+  syncRoomSyncTimer,
+  syncSourceSettings,
+} from './lib/storage';
+import {
+  createId,
+  createShareCode,
+  decodeSnapshotHash,
+  hashPin,
+  validateAndParseBackup,
+} from './utils/backup';
+import { collectGenres, DEFAULT_DISCOVER_FILTERS, filterCatalog, type DiscoverFilterState } from './utils/filters';
+import { buildRecommendations } from './utils/recommendations';
+import { DEFAULT_SOURCE_SETTINGS } from './utils/sources';
+import { computeWatchStats } from './utils/stats';
+import { useGamepadNav } from './hooks/useGamepadNav';
+import { TopBar } from './components/TopBar';
+import { WelcomeSetup } from './components/WelcomeSetup';
+import { HomeView } from './components/HomeView';
+import { DiscoverView } from './components/DiscoverView';
+import { WatchlistView } from './components/WatchlistView';
+import { CalendarView } from './components/CalendarView';
+import { ForYouView } from './components/ForYouView';
+import { CompareView } from './components/CompareView';
+import { RecapView } from './components/RecapView';
+import { TitleDetailModal } from './components/TitleDetailModal';
+import { PlayerStage } from './components/PlayerStage';
+import { TonightPickModal } from './components/TonightPickModal';
+import { CustomEntryModal } from './components/CustomEntryModal';
+import { ProfileRoomModal } from './components/ProfileRoomModal';
+import { BackupQrModal } from './components/BackupQrModal';
+import { UndoToast } from './components/UndoToast';
+import type {
+  Collection,
+  CustomEntry,
+  MediaItem,
+  NavTab,
+  NightReelStore,
+  Profile,
+  ProfileItemState,
+  Room,
+  RoomMode,
+  ScheduleEntry,
+  SourceSettings,
+  SyncTimer,
+  UndoEntry,
+} from './types';
+
+export default function App() {
+  const [store, setStore] = useState<NightReelStore>(() => loadLocalStore());
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const [catalog, setCatalog] = useState<MediaItem[]>([]);
+  const [searchResults, setSearchResults] = useState<MediaItem[] | null>(null);
+  const [tmdbConfigured, setTmdbConfigured] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
+  const [loadingSchedule, setLoadingSchedule] = useState(false);
+
+  const [filters, setFilters] = useState<DiscoverFilterState>(DEFAULT_DISCOVER_FILTERS);
+  const [recSeed, setRecSeed] = useState(1);
+
+  const [selectedItem, setSelectedItem] = useState<MediaItem | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [playingSession, setPlayingSession] = useState<{ item: MediaItem; season: number; episode: number } | null>(null);
+  const [showTonightPick, setShowTonightPick] = useState(false);
+  const [showAddCustom, setShowAddCustom] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [undoQueue, setUndoQueue] = useState<UndoEntry[]>([]);
+  const [snapshotBanner, setSnapshotBanner] = useState<{ title: string; count: number; items: Array<{ id: string; title: string; year: number; type: 'movie' | 'tv' | 'anime'; status: string; priority: string }> } | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 2800);
+  }, []);
+
+  const pushUndo = useCallback((message: string, restore: () => void) => {
+    const id = createId('undo');
+    const entry: UndoEntry = { id, message, restore, expiresAt: Date.now() + 10000 };
+    setUndoQueue((prev) => [...prev, entry]);
+    window.setTimeout(() => {
+      setUndoQueue((prev) => prev.filter((x) => x.id !== id));
+    }, 10000);
+  }, []);
+
+  // Persist locally immediately on every store update
+  useEffect(() => {
+    saveLocalStore(store);
+  }, [store]);
+
+  // Startup connection check & auth listener
+  useEffect(() => {
+    void testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      if (u && u.emailVerified) {
+        try {
+          const cloud = await loadCloudRoomsForUser();
+          if (cloud && cloud.rooms && cloud.rooms.length > 0) {
+            setStore((prev) => {
+              const mergedRooms = [...prev.rooms];
+              for (const cr of cloud.rooms || []) {
+                if (!mergedRooms.some((r) => r.id === cr.id)) mergedRooms.push(cr);
+              }
+              const mergedProfiles = [...prev.profiles];
+              for (const cp of cloud.profiles || []) {
+                if (!mergedProfiles.some((p) => p.id === cp.id)) mergedProfiles.push(cp);
+              }
+              return {
+                ...prev,
+                rooms: mergedRooms,
+                profiles: mergedProfiles,
+                itemsByProfile: { ...cloud.itemsByProfile, ...prev.itemsByProfile },
+                collectionsByProfile: { ...cloud.collectionsByProfile, ...prev.collectionsByProfile },
+                customEntriesByRoom: { ...cloud.customEntriesByRoom, ...prev.customEntriesByRoom },
+                sourceSettingsByProfile: { ...cloud.sourceSettingsByProfile, ...prev.sourceSettingsByProfile },
+                activeRoomId: prev.activeRoomId || mergedRooms[0]?.id || null,
+                activeProfileId: prev.activeProfileId || mergedProfiles[0]?.id || null,
+              };
+            });
+          }
+        } catch {
+          // Offline or no cloud rooms yet
+        }
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Subscribe to active room syncTimer when signed in (Press Play Together)
+  useEffect(() => {
+    if (!user || !user.emailVerified || !store.activeRoomId) return;
+    const roomId = store.activeRoomId;
+    const activeRoomObj = store.rooms.find((r) => r.id === roomId);
+    if (!activeRoomObj?.ownerUid) return;
+
+    const unsub = onSnapshot(
+      doc(db, 'rooms', roomId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data();
+        const remoteTimer = (data.syncTimer || null) as SyncTimer | null;
+        setStore((prev) => ({
+          ...prev,
+          rooms: prev.rooms.map((r) => (r.id === roomId ? { ...r, syncTimer: remoteTimer } : r)),
+        }));
+      },
+      () => {
+        // Ignore transient offline snapshot issues gracefully
+      }
+    );
+    return unsub;
+  }, [user, store.activeRoomId]);
+
+  // Check for shareable #snapshot= link
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#snapshot=')) {
+      const decoded = decodeSnapshotHash(hash.replace('#snapshot=', ''));
+      if (decoded && decoded.items.length > 0) {
+        setSnapshotBanner({ title: decoded.title, count: decoded.items.length, items: decoded.items });
+      }
+    }
+  }, []);
+
+  // Load live catalog feeds from server proxy
+  useEffect(() => {
+    let alive = true;
+    setLoadingCatalog(true);
+    fetchDiscoverCatalog('all')
+      .then((res) => {
+        if (!alive) return;
+        setCatalog(res.items);
+        setTmdbConfigured(res.tmdbConfigured);
+      })
+      .finally(() => alive && setLoadingCatalog(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Load release calendar lazily when opening Calendar tab
+  useEffect(() => {
+    if (activeTab !== 'calendar' || schedule.length > 0) return;
+    setLoadingSchedule(true);
+    fetchUpcomingSchedule()
+      .then(setSchedule)
+      .finally(() => setLoadingSchedule(false));
+  }, [activeTab, schedule.length]);
+
+  // Debounced live server search when user types in Discover search
+  useEffect(() => {
+    const q = filters.searchQuery.trim();
+    if (q.length < 2) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      searchCatalog(q, filters.type)
+        .then((res) => setSearchResults(res))
+        .finally(() => setSearching(false));
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [filters.searchQuery, filters.type]);
+
+  const activeRoom = useMemo(
+    () => store.rooms.find((r) => r.id === store.activeRoomId) || store.rooms[0] || null,
+    [store.rooms, store.activeRoomId]
+  );
+
+  const activeProfile = useMemo(() => {
+    if (!activeRoom) return null;
+    return (
+      store.profiles.find((p) => p.id === store.activeProfileId && p.roomId === activeRoom.id) ||
+      store.profiles.find((p) => p.roomId === activeRoom.id) ||
+      store.profiles[0] ||
+      null
+    );
+  }, [store.profiles, store.activeProfileId, activeRoom]);
+
+  const roomProfiles = useMemo(
+    () => (activeRoom ? store.profiles.filter((p) => p.roomId === activeRoom.id) : []),
+    [store.profiles, activeRoom]
+  );
+
+  const otherProfiles = useMemo(
+    () => (activeProfile ? roomProfiles.filter((p) => p.id !== activeProfile.id) : []),
+    [roomProfiles, activeProfile]
+  );
+
+  const customMediaItems = useMemo(() => {
+    if (!activeRoom) return [];
+    return (store.customEntriesByRoom[activeRoom.id] || []).map(customEntryToMediaItem);
+  }, [store.customEntriesByRoom, activeRoom]);
+
+  const unifiedCatalog = useMemo(() => {
+    const seen = new Set<string>();
+    const out: MediaItem[] = [];
+    for (const item of [...customMediaItems, ...(searchResults || []), ...catalog]) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [customMediaItems, searchResults, catalog]);
+
+  const activeItemStates = useMemo(
+    () => (activeProfile ? store.itemsByProfile[activeProfile.id] || {} : {}),
+    [store.itemsByProfile, activeProfile]
+  );
+
+  const activeCollections = useMemo(
+    () => (activeProfile ? store.collectionsByProfile[activeProfile.id] || [] : []),
+    [store.collectionsByProfile, activeProfile]
+  );
+
+  const activeSourceSettings = useMemo(
+    () => (activeProfile ? store.sourceSettingsByProfile[activeProfile.id] || DEFAULT_SOURCE_SETTINGS : DEFAULT_SOURCE_SETTINGS),
+    [store.sourceSettingsByProfile, activeProfile]
+  );
+
+  const filteredDiscover = useMemo(() => {
+    const base = searchResults && searchResults.length > 0 ? [...customMediaItems, ...searchResults] : unifiedCatalog;
+    return filterCatalog(base, filters);
+  }, [searchResults, customMediaItems, unifiedCatalog, filters]);
+
+  const allGenres = useMemo(() => collectGenres(unifiedCatalog), [unifiedCatalog]);
+
+  const recommendations = useMemo(
+    () => buildRecommendations(unifiedCatalog, activeItemStates, activeProfile, recSeed, 12),
+    [unifiedCatalog, activeItemStates, activeProfile, recSeed]
+  );
+
+  const stats = useMemo(
+    () => computeWatchStats(activeItemStates, activeProfile ? store.watchDatesByProfile[activeProfile.id] || [] : []),
+    [activeItemStates, store.watchDatesByProfile, activeProfile]
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (playingSession) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape') {
+        setSelectedItem(null);
+        setShowTonightPick(false);
+        setShowAddCustom(false);
+        setShowProfileModal(false);
+        setShowBackupModal(false);
+        return;
+      }
+      if (isInput) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setActiveTab('discover');
+        window.setTimeout(() => document.getElementById('discover-search')?.focus(), 40);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [playingSession]);
+
+  // Xbox Series S / Gamepad D-pad spatial focus navigation
+  useGamepadNav({
+    enabled: Boolean(activeProfile),
+    audioCuesEnabled: Boolean(activeProfile?.audioCuesEnabled),
+    onBack: () => {
+      if (playingSession) setPlayingSession(null);
+      else if (selectedItem) setSelectedItem(null);
+      else if (showTonightPick) setShowTonightPick(false);
+      else if (showAddCustom) setShowAddCustom(false);
+      else if (showProfileModal) setShowProfileModal(false);
+      else if (showBackupModal) setShowBackupModal(false);
+      else if (activeTab !== 'home') setActiveTab('home');
+    },
+  });
+
+  // --- Handlers ---
+
+  const handleSignInGoogle = async () => {
+    setAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('Signed in — cloud sync enabled');
+    } catch {
+      notify('Sign-in cancelled or unavailable. Local mode stays active.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    await signOut(auth);
+    notify('Signed out. Local data remains saved on this device.');
+  };
+
+  const handleCreateFirst = (data: {
+    roomName: string;
+    roomMode: RoomMode;
+    profileName: string;
+    avatarGlyph: string;
+    avatarColor: string;
+    pin: string;
+    favoriteGenres: string[];
+  }) => {
+    const now = new Date().toISOString();
+    const room: Room = {
+      id: createId('room'),
+      name: data.roomName,
+      mode: data.roomMode,
+      ownerUid: user?.uid,
+      shareCode: createShareCode(),
+      syncTimer: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const profile: Profile = {
+      id: createId('prof'),
+      roomId: room.id,
+      name: data.profileName,
+      avatarGlyph: data.avatarGlyph,
+      avatarColor: data.avatarColor,
+      pinHash: data.pin ? hashPin(data.pin) : undefined,
+      favoriteGenres: data.favoriteGenres,
+      preferredMaxRuntime: 0,
+      audioCuesEnabled: false,
+      autoNextEnabled: true,
+      theaterDimLevel: 0,
+      lastPlayed: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setStore((prev) => ({
+      ...prev,
+      rooms: [...prev.rooms, room],
+      profiles: [...prev.profiles, profile],
+      activeRoomId: room.id,
+      activeProfileId: profile.id,
+    }));
+    void syncCreateRoom(room).then(() => syncProfile(profile, true)).catch(() => {});
+  };
+
+  const handleOpenItem = async (item: MediaItem) => {
+    setSelectedItem(item);
+    if (!item.isCustom && (item.id.startsWith('tvmaze-') || item.id.startsWith('jikan-') || item.id.startsWith('tmdb-'))) {
+      setDetailsLoading(true);
+      const enriched = await fetchItemDetails(item.id);
+      setDetailsLoading(false);
+      if (enriched) {
+        setSelectedItem((curr) => (curr && curr.id === item.id ? { ...item, ...enriched } : curr));
+        setCatalog((prev) => prev.map((c) => (c.id === item.id ? { ...c, ...enriched } : c)));
+      }
+    }
+  };
+
+  const upsertItemState = (item: MediaItem, patch: Partial<ProfileItemState>, targetProfileId?: string) => {
+    const pid = targetProfileId || activeProfile?.id;
+    const rid = activeRoom?.id;
+    if (!pid || !rid) return;
+    const now = new Date().toISOString();
+    let updatedItem: ProfileItemState | null = null;
+    let isCreate = false;
+
+    setStore((prev) => {
+      const pMap = prev.itemsByProfile[pid] || {};
+      const existing = pMap[item.id];
+      isCreate = !existing;
+      const merged: ProfileItemState = {
+        itemId: item.id,
+        title: item.title,
+        type: item.type,
+        year: item.year,
+        runtimeMin: item.runtimeMin,
+        genres: item.genres,
+        posterUrl: item.posterUrl,
+        ratingAvg: item.rating,
+        tmdbId: item.tmdbId,
+        imdbId: item.imdbId,
+        status: existing?.status || 'watchlist',
+        priority: existing?.priority || 'normal',
+        vibeTags: existing?.vibeTags || [],
+        rating: existing?.rating,
+        loved: existing?.loved || false,
+        reactionMood: existing?.reactionMood,
+        notes: existing?.notes || '',
+        episodeNotes: existing?.episodeNotes || {},
+        watchedEpisodes: existing?.watchedEpisodes || {},
+        lastSeason: existing?.lastSeason,
+        lastEpisode: existing?.lastEpisode,
+        lastSourceId: existing?.lastSourceId,
+        completedAt: existing?.completedAt,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+        ...patch,
+      };
+      updatedItem = merged;
+      const dates = prev.watchDatesByProfile[pid] || [];
+      const today = now.slice(0, 10);
+      const nextDates =
+        patch.status === 'completed' || patch.watchedEpisodes
+          ? Array.from(new Set([...dates, today]))
+          : dates;
+
+      return {
+        ...prev,
+        itemsByProfile: {
+          ...prev.itemsByProfile,
+          [pid]: { ...pMap, [item.id]: merged },
+        },
+        watchDatesByProfile: {
+          ...prev.watchDatesByProfile,
+          [pid]: nextDates,
+        },
+      };
+    });
+
+    if (updatedItem) {
+      void syncProfileItem(rid, pid, updatedItem, isCreate).catch(() => {});
+    }
+  };
+
+  const handleRemoveItemState = (itemId: string, title: string) => {
+    if (!activeProfile || !activeRoom) return;
+    const prevItem = store.itemsByProfile[activeProfile.id]?.[itemId];
+    if (!prevItem) return;
+    const pid = activeProfile.id;
+    const rid = activeRoom.id;
+
+    setStore((prev) => {
+      const nextMap = { ...(prev.itemsByProfile[pid] || {}) };
+      delete nextMap[itemId];
+      return {
+        ...prev,
+        itemsByProfile: { ...prev.itemsByProfile, [pid]: nextMap },
+      };
+    });
+    void syncDeleteProfileItem(rid, pid, itemId).catch(() => {});
+
+    pushUndo(`Removed "${title}"`, () => {
+      setStore((prev) => ({
+        ...prev,
+        itemsByProfile: {
+          ...prev.itemsByProfile,
+          [pid]: { ...(prev.itemsByProfile[pid] || {}), [itemId]: prevItem },
+        },
+      }));
+      void syncProfileItem(rid, pid, prevItem, true).catch(() => {});
+    });
+  };
+
+  const handlePlayItem = (item: MediaItem, season = 1, episode = 1) => {
+    setSelectedItem(null);
+    setShowTonightPick(false);
+    setPlayingSession({ item, season, episode });
+  };
+
+  const handleResumeLastPlayed = () => {
+    const lp = activeProfile?.lastPlayed;
+    if (!lp) return;
+    const found = unifiedCatalog.find((c) => c.id === lp.itemId) || {
+      id: lp.itemId,
+      title: lp.title,
+      type: lp.type,
+      year: 2024,
+      runtimeMin: 45,
+      rating: 0,
+      genres: [],
+      overview: '',
+      posterUrl: lp.posterUrl,
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'custom' as const,
+    };
+    handlePlayItem(found, lp.season || 1, lp.episode || 1);
+  };
+
+  const handleRecordPlayback = (
+    item: MediaItem,
+    season: number,
+    episode: number,
+    sourceId: string,
+    timestampSec?: number
+  ) => {
+    if (!activeProfile) return;
+    const now = new Date().toISOString();
+    const epKey = `${season}-${episode}`;
+    const existing = activeItemStates[item.id];
+    const nextNotes =
+      typeof timestampSec === 'number'
+        ? {
+            ...(existing?.episodeNotes || {}),
+            [epKey]: {
+              note: existing?.episodeNotes?.[epKey]?.note || '',
+              timestampSec,
+              updatedAt: now,
+            },
+          }
+        : existing?.episodeNotes;
+
+    upsertItemState(item, {
+      status: existing?.status === 'completed' ? 'completed' : 'watching',
+      lastSeason: season,
+      lastEpisode: episode,
+      lastSourceId: sourceId,
+      ...(nextNotes ? { episodeNotes: nextNotes } : {}),
+    });
+
+    const updatedProfile: Profile = {
+      ...activeProfile,
+      lastPlayed: {
+        itemId: item.id,
+        title: item.title,
+        type: item.type,
+        posterUrl: item.posterUrl,
+        season,
+        episode,
+        timestampSec: typeof timestampSec === 'number' ? timestampSec : activeProfile.lastPlayed?.timestampSec,
+        updatedAt: now,
+      },
+      updatedAt: now,
+    };
+    setStore((prev) => ({
+      ...prev,
+      profiles: prev.profiles.map((p) => (p.id === activeProfile.id ? updatedProfile : p)),
+    }));
+    void syncProfile(updatedProfile, false).catch(() => {});
+  };
+
+  const handleSaveSourceSettings = (next: SourceSettings) => {
+    if (!activeProfile || !activeRoom) return;
+    setStore((prev) => ({
+      ...prev,
+      sourceSettingsByProfile: { ...prev.sourceSettingsByProfile, [activeProfile.id]: next },
+    }));
+    void syncSourceSettings(activeRoom.id, activeProfile.id, next).catch(() => {});
+  };
+
+  const handleAddCustomEntry = (entry: Omit<CustomEntry, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const now = new Date().toISOString();
+    const full: CustomEntry = { ...entry, id: createId('custom'), createdAt: now, updatedAt: now };
+    setStore((prev) => ({
+      ...prev,
+      customEntriesByRoom: {
+        ...prev.customEntriesByRoom,
+        [entry.roomId]: [full, ...(prev.customEntriesByRoom[entry.roomId] || [])],
+      },
+    }));
+    void syncCustomEntry(full, true).catch(() => {});
+    notify(`Added "${full.title}" to your room`);
+  };
+
+  const handleCopyListToProfile = (targetProfileId: string) => {
+    if (!activeProfile || !activeRoom) return;
+    const srcItems = Object.values(activeItemStates).filter((i) => i.status === 'watchlist' || i.status === 'watching');
+    if (srcItems.length === 0) {
+      notify('No watchlist items to copy.');
+      return;
+    }
+    const targetName = store.profiles.find((p) => p.id === targetProfileId)?.name || 'profile';
+    setStore((prev) => {
+      const targetMap = { ...(prev.itemsByProfile[targetProfileId] || {}) };
+      for (const it of srcItems) {
+        if (!targetMap[it.itemId]) targetMap[it.itemId] = { ...it };
+      }
+      return {
+        ...prev,
+        itemsByProfile: { ...prev.itemsByProfile, [targetProfileId]: targetMap },
+      };
+    });
+    notify(`Copied ${srcItems.length} title(s) to ${targetName}`);
+  };
+
+  const handleImportJson = (raw: string) => {
+    const res = validateAndParseBackup(raw);
+    if (res.store) {
+      setStore(res.store);
+      notify('Backup imported cleanly');
+    }
+    return res;
+  };
+
+  const handleStartSyncTimer = (item: MediaItem, season: number, episode: number, delaySec: number) => {
+    if (!activeRoom || !activeProfile) return;
+    const timer: SyncTimer = {
+      itemId: item.id,
+      title: item.title,
+      season,
+      episode,
+      targetEpochMs: Date.now() + delaySec * 1000,
+      startedByProfileId: activeProfile.id,
+    };
+    setStore((prev) => ({
+      ...prev,
+      rooms: prev.rooms.map((r) => (r.id === activeRoom.id ? { ...r, syncTimer: timer } : r)),
+    }));
+    void syncRoomSyncTimer(activeRoom.id, timer).catch(() => {});
+  };
+
+  const handleCancelSyncTimer = () => {
+    if (!activeRoom) return;
+    setStore((prev) => ({
+      ...prev,
+      rooms: prev.rooms.map((r) => (r.id === activeRoom.id ? { ...r, syncTimer: null } : r)),
+    }));
+    void syncRoomSyncTimer(activeRoom.id, null).catch(() => {});
+  };
+
+  const handleImportSharedSnapshot = () => {
+    if (!snapshotBanner || !activeProfile) return;
+    for (const it of snapshotBanner.items) {
+      upsertItemState(
+        {
+          id: it.id,
+          title: it.title,
+          type: it.type,
+          year: it.year,
+          runtimeMin: 90,
+          rating: 0,
+          genres: [],
+          overview: '',
+          cast: [],
+          directors: [],
+          triggerWarnings: [],
+          sourceProvider: 'custom',
+        },
+        { status: 'watchlist', priority: it.priority === 'high' ? 'high' : 'normal' }
+      );
+    }
+    setSnapshotBanner(null);
+    window.history.replaceState(null, '', window.location.pathname);
+    notify(`Added shared watchlist "${snapshotBanner.title}"`);
+  };
+
+  // --- Blank First-Launch Screen ---
+  if (!activeProfile || !activeRoom) {
+    return (
+      <WelcomeSetup
+        onCreateFirst={handleCreateFirst}
+        onImportJson={handleImportJson}
+        onSignInGoogle={handleSignInGoogle}
+        signedInEmail={user?.email}
+        authBusy={authBusy}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0A0F1A] text-slate-100 flex flex-col">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        activeProfile={activeProfile}
+        activeRoom={activeRoom}
+        onOpenProfileModal={() => setShowProfileModal(true)}
+      />
+
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {snapshotBanner && (
+          <div className="mb-6 p-4 rounded-xl bg-cyan-400/10 border border-cyan-400/50 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-cyan-100">
+              Shared snapshot ready: <strong>{snapshotBanner.title}</strong> ({snapshotBanner.count} titles)
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleImportSharedSnapshot}
+                className="min-h-[38px] px-4 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs"
+              >
+                Import to {activeProfile.name}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSnapshotBanner(null);
+                  window.history.replaceState(null, '', window.location.pathname);
+                }}
+                className="min-h-[38px] px-3 rounded-lg text-xs text-slate-300 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'home' && (
+          <HomeView
+            profile={activeProfile}
+            itemStates={activeItemStates}
+            catalog={unifiedCatalog}
+            stats={stats}
+            recommendations={recommendations}
+            loadingCatalog={loadingCatalog}
+            onOpenItem={handleOpenItem}
+            onResumeLastPlayed={handleResumeLastPlayed}
+            onPlayItem={handlePlayItem}
+            onRefreshForYou={() => setRecSeed((s) => s + 1)}
+            onOpenTonightPick={() => setShowTonightPick(true)}
+            onNavigate={setActiveTab}
+          />
+        )}
+
+        {activeTab === 'discover' && (
+          <DiscoverView
+            items={filteredDiscover}
+            allGenres={allGenres}
+            filters={filters}
+            itemStates={activeItemStates}
+            loading={loadingCatalog}
+            searching={searching}
+            tmdbConfigured={tmdbConfigured}
+            onUpdateFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+            onResetFilters={() => setFilters(DEFAULT_DISCOVER_FILTERS)}
+            onOpenItem={handleOpenItem}
+            onOpenAddCustom={() => setShowAddCustom(true)}
+            onOpenTonightPick={() => setShowTonightPick(true)}
+          />
+        )}
+
+        {activeTab === 'watchlist' && (
+          <WatchlistView
+            profile={activeProfile}
+            otherProfiles={otherProfiles}
+            itemStates={activeItemStates}
+            collections={activeCollections}
+            catalog={unifiedCatalog}
+            onOpenItem={handleOpenItem}
+            onPlayItem={handlePlayItem}
+            onRemoveItem={handleRemoveItemState}
+            onCreateCollection={(name) => {
+              const now = new Date().toISOString();
+              const col: Collection = {
+                id: createId('col'),
+                roomId: activeRoom.id,
+                profileId: activeProfile.id,
+                name,
+                itemIds: [],
+                createdAt: now,
+                updatedAt: now,
+              };
+              setStore((prev) => ({
+                ...prev,
+                collectionsByProfile: {
+                  ...prev.collectionsByProfile,
+                  [activeProfile.id]: [...(prev.collectionsByProfile[activeProfile.id] || []), col],
+                },
+              }));
+              void syncCollection(col, true).catch(() => {});
+            }}
+            onDeleteCollection={(colId, name) => {
+              const pid = activeProfile.id;
+              const prevList = store.collectionsByProfile[pid] || [];
+              const target = prevList.find((c) => c.id === colId);
+              setStore((prev) => ({
+                ...prev,
+                collectionsByProfile: {
+                  ...prev.collectionsByProfile,
+                  [pid]: (prev.collectionsByProfile[pid] || []).filter((c) => c.id !== colId),
+                },
+              }));
+              if (target) {
+                pushUndo(`Deleted collection "${name}"`, () => {
+                  setStore((prev) => ({
+                    ...prev,
+                    collectionsByProfile: {
+                      ...prev.collectionsByProfile,
+                      [pid]: [...(prev.collectionsByProfile[pid] || []), target],
+                    },
+                  }));
+                });
+              }
+            }}
+            onCopyListToProfile={handleCopyListToProfile}
+          />
+        )}
+
+        {activeTab === 'calendar' && (
+          <CalendarView
+            entries={schedule}
+            loading={loadingSchedule}
+            itemStates={activeItemStates}
+            onOpenItem={handleOpenItem}
+          />
+        )}
+
+        {activeTab === 'foryou' && (
+          <ForYouView
+            recommendations={recommendations}
+            itemStates={activeItemStates}
+            onRefresh={() => setRecSeed((s) => s + 1)}
+            onOpenItem={handleOpenItem}
+            onQuickSave={(item) => {
+              upsertItemState(item, { status: 'watchlist', priority: 'normal' });
+              notify(`Saved "${item.title}" to Watchlist`);
+            }}
+            onDismiss={(item) => {
+              upsertItemState(item, { status: 'dismissed' });
+              notify(`Dismissed "${item.title}"`);
+            }}
+          />
+        )}
+
+        {activeTab === 'compare' && (
+          <CompareView
+            activeProfile={activeProfile}
+            allProfiles={roomProfiles}
+            itemsByProfile={store.itemsByProfile}
+            catalog={unifiedCatalog}
+            onOpenItem={handleOpenItem}
+            onCopyItemToActive={(st) => {
+              upsertItemState(
+                {
+                  id: st.itemId,
+                  title: st.title,
+                  type: st.type,
+                  year: st.year || 2024,
+                  runtimeMin: st.runtimeMin || 45,
+                  rating: st.ratingAvg || 0,
+                  genres: st.genres || [],
+                  overview: '',
+                  posterUrl: st.posterUrl,
+                  cast: [],
+                  directors: [],
+                  triggerWarnings: [],
+                  tmdbId: st.tmdbId,
+                  imdbId: st.imdbId,
+                  sourceProvider: 'custom',
+                },
+                { status: 'watchlist', priority: 'normal' }
+              );
+              notify(`Added "${st.title}" to ${activeProfile.name}'s list`);
+            }}
+            onOpenProfileModal={() => setShowProfileModal(true)}
+          />
+        )}
+
+        {activeTab === 'recap' && (
+          <RecapView profile={activeProfile} stats={stats} onBack={() => setActiveTab('home')} />
+        )}
+      </main>
+
+      <footer className="border-t border-[#1F2D45] py-5 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-4 text-xs text-slate-400">
+          <span>
+            NightReel · Room: <span className="text-slate-200">{activeRoom.name}</span> ({activeRoom.mode})
+          </span>
+          <div className="flex flex-wrap items-center gap-4">
+            <button type="button" onClick={() => setActiveTab('recap')} className="hover:text-cyan-300">
+              Year in Review
+            </button>
+            <button type="button" onClick={() => setShowBackupModal(true)} className="hover:text-cyan-300">
+              Backup &amp; QR Transfer
+            </button>
+            <button type="button" onClick={() => setShowProfileModal(true)} className="hover:text-cyan-300">
+              Rooms &amp; Profiles
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Modals & Fullscreen Player */}
+      {selectedItem && (
+        <TitleDetailModal
+          item={selectedItem}
+          detailsLoading={detailsLoading}
+          state={activeItemStates[selectedItem.id]}
+          catalog={unifiedCatalog}
+          otherProfiles={otherProfiles}
+          onClose={() => setSelectedItem(null)}
+          onPlay={handlePlayItem}
+          onUpsertState={(item, patch) => upsertItemState(item, patch)}
+          onRemoveState={handleRemoveItemState}
+          onFilterByCredit={(credit) => {
+            setFilters({ ...DEFAULT_DISCOVER_FILTERS, creditQuery: credit });
+            setActiveTab('discover');
+          }}
+          onOpenItem={handleOpenItem}
+          onCopyToProfile={(targetPid, item) => {
+            upsertItemState(item, { status: 'watchlist' }, targetPid);
+            const name = store.profiles.find((p) => p.id === targetPid)?.name || 'profile';
+            notify(`Copied "${item.title}" to ${name}`);
+          }}
+        />
+      )}
+
+      {playingSession && (
+        <PlayerStage
+          item={playingSession.item}
+          initialSeason={playingSession.season}
+          initialEpisode={playingSession.episode}
+          profile={activeProfile}
+          room={activeRoom}
+          itemState={activeItemStates[playingSession.item.id]}
+          sourceSettings={activeSourceSettings}
+          onClose={() => setPlayingSession(null)}
+          onSaveSourceSettings={handleSaveSourceSettings}
+          onRecordPlayback={handleRecordPlayback}
+          onMarkEpisodeComplete={(item, s, e) => {
+            const existing = activeItemStates[item.id];
+            const epKey = `${s}-${e}`;
+            upsertItemState(item, {
+              status: item.type === 'movie' ? 'completed' : 'watching',
+              completedAt: item.type === 'movie' ? new Date().toISOString() : existing?.completedAt,
+              watchedEpisodes: { ...(existing?.watchedEpisodes || {}), [epKey]: true },
+              lastSeason: s,
+              lastEpisode: e,
+            });
+          }}
+          onSaveMoodCheckIn={(item, mood, rating) => {
+            upsertItemState(item, {
+              reactionMood: mood,
+              ...(rating ? { rating } : {}),
+              loved: mood === 'Loved it',
+            });
+            notify(`Saved mood check-in: ${mood}`);
+          }}
+          onStartSyncTimer={handleStartSyncTimer}
+          onCancelSyncTimer={handleCancelSyncTimer}
+          onUpdateDimLevel={(level) => {
+            const next = { ...activeProfile, theaterDimLevel: level, updatedAt: new Date().toISOString() };
+            setStore((prev) => ({
+              ...prev,
+              profiles: prev.profiles.map((p) => (p.id === activeProfile.id ? next : p)),
+            }));
+          }}
+          onToggleAutoNext={(enabled) => {
+            const next = { ...activeProfile, autoNextEnabled: enabled, updatedAt: new Date().toISOString() };
+            setStore((prev) => ({
+              ...prev,
+              profiles: prev.profiles.map((p) => (p.id === activeProfile.id ? next : p)),
+            }));
+            void syncProfile(next, false).catch(() => {});
+          }}
+        />
+      )}
+
+      {showTonightPick && (
+        <TonightPickModal
+          catalog={unifiedCatalog}
+          itemStates={activeItemStates}
+          onClose={() => setShowTonightPick(false)}
+          onPlay={(item) => handlePlayItem(item, 1, 1)}
+          onSaveHighPriority={(item) => {
+            upsertItemState(item, { status: 'watchlist', priority: 'high' });
+            notify(`Saved "${item.title}" as High Priority`);
+          }}
+        />
+      )}
+
+      {showAddCustom && (
+        <CustomEntryModal
+          roomId={activeRoom.id}
+          onClose={() => setShowAddCustom(false)}
+          onSave={handleAddCustomEntry}
+        />
+      )}
+
+      {showProfileModal && (
+        <ProfileRoomModal
+          rooms={store.rooms}
+          profiles={store.profiles}
+          activeRoomId={activeRoom.id}
+          activeProfile={activeProfile}
+          signedInEmail={user?.email}
+          onClose={() => setShowProfileModal(false)}
+          onSwitchRoom={(rid) => {
+            const firstProf = store.profiles.find((p) => p.roomId === rid);
+            setStore((prev) => ({
+              ...prev,
+              activeRoomId: rid,
+              activeProfileId: firstProf?.id || prev.activeProfileId,
+            }));
+          }}
+          onCreateRoom={(name, mode) => {
+            const now = new Date().toISOString();
+            const room: Room = {
+              id: createId('room'),
+              name,
+              mode,
+              ownerUid: user?.uid,
+              shareCode: createShareCode(),
+              syncTimer: null,
+              createdAt: now,
+              updatedAt: now,
+            };
+            const prof: Profile = {
+              id: createId('prof'),
+              roomId: room.id,
+              name: activeProfile.name,
+              avatarGlyph: activeProfile.avatarGlyph,
+              avatarColor: activeProfile.avatarColor,
+              favoriteGenres: [],
+              preferredMaxRuntime: 0,
+              audioCuesEnabled: false,
+              autoNextEnabled: true,
+              theaterDimLevel: 0,
+              createdAt: now,
+              updatedAt: now,
+            };
+            setStore((prev) => ({
+              ...prev,
+              rooms: [...prev.rooms, room],
+              profiles: [...prev.profiles, prof],
+              activeRoomId: room.id,
+              activeProfileId: prof.id,
+            }));
+            void syncCreateRoom(room).then(() => syncProfile(prof, true)).catch(() => {});
+          }}
+          onSwitchProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
+          onCreateProfile={(data) => {
+            const now = new Date().toISOString();
+            const prof: Profile = {
+              id: createId('prof'),
+              roomId: activeRoom.id,
+              name: data.name,
+              avatarGlyph: data.avatarGlyph,
+              avatarColor: data.avatarColor,
+              pinHash: data.pin ? hashPin(data.pin) : undefined,
+              favoriteGenres: [],
+              preferredMaxRuntime: 0,
+              audioCuesEnabled: false,
+              autoNextEnabled: true,
+              theaterDimLevel: 0,
+              createdAt: now,
+              updatedAt: now,
+            };
+            setStore((prev) => ({ ...prev, profiles: [...prev.profiles, prof] }));
+            void syncProfile(prof, true).catch(() => {});
+          }}
+          onUpdateProfile={(pid, patch) => {
+            let updated: Profile | null = null;
+            setStore((prev) => ({
+              ...prev,
+              profiles: prev.profiles.map((p) => {
+                if (p.id !== pid) return p;
+                updated = {
+                  ...p,
+                  ...(patch.name ? { name: patch.name, avatarGlyph: patch.name[0].toUpperCase() } : {}),
+                  ...(patch.avatarColor ? { avatarColor: patch.avatarColor } : {}),
+                  ...(patch.audioCuesEnabled !== undefined ? { audioCuesEnabled: patch.audioCuesEnabled } : {}),
+                  ...(patch.autoNextEnabled !== undefined ? { autoNextEnabled: patch.autoNextEnabled } : {}),
+                  updatedAt: new Date().toISOString(),
+                };
+                return updated;
+              }),
+            }));
+            if (updated) void syncProfile(updated, false).catch(() => {});
+          }}
+          onDeleteProfile={(pid) => {
+            const target = store.profiles.find((p) => p.id === pid);
+            if (!target) return;
+            setStore((prev) => {
+              const remaining = prev.profiles.filter((p) => p.id !== pid);
+              const nextActive = prev.activeProfileId === pid ? remaining.find((p) => p.roomId === activeRoom.id)?.id || null : prev.activeProfileId;
+              return { ...prev, profiles: remaining, activeProfileId: nextActive };
+            });
+            void syncDeleteProfile(target.roomId, pid).catch(() => {});
+            pushUndo(`Deleted profile "${target.name}"`, () => {
+              setStore((prev) => ({ ...prev, profiles: [...prev.profiles, target] }));
+              void syncProfile(target, true).catch(() => {});
+            });
+          }}
+          onOpenBackup={() => setShowBackupModal(true)}
+          onSignInGoogle={handleSignInGoogle}
+          onSignOutGoogle={handleSignOutGoogle}
+        />
+      )}
+
+      {showBackupModal && (
+        <BackupQrModal
+          store={store}
+          activeProfile={activeProfile}
+          activeItems={Object.values(activeItemStates)}
+          onClose={() => setShowBackupModal(false)}
+          onImportJson={handleImportJson}
+          onPublishCloudSnapshot={async (title, items) => {
+            const id = createId('snap');
+            try {
+              await publishSnapshotToCloud(id, title, items);
+              return id;
+            } catch {
+              return null;
+            }
+          }}
+        />
+      )}
+
+      <UndoToast
+        entries={undoQueue}
+        onUndo={(id) => {
+          const hit = undoQueue.find((u) => u.id === id);
+          if (hit) hit.restore();
+          setUndoQueue((prev) => prev.filter((u) => u.id !== id));
+        }}
+        onDismiss={(id) => setUndoQueue((prev) => prev.filter((u) => u.id !== id))}
+      />
+
+      {toastMsg && undoQueue.length === 0 && (
+        <div
+          className="fixed bottom-4 right-4 sm:right-6 z-40 bg-[#162032] border border-[#2B3D5B] rounded-xl px-4 py-2.5 text-sm text-slate-100"
+          role="status"
+          aria-live="polite"
+        >
+          {toastMsg}
+        </div>
+      )}
+    </div>
+  );
+}
