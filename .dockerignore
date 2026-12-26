@@ -1,0 +1,10 @@
+node_modules
+dist
+server.js
+.git
+.playwright-cli
+.env
+.env.local
+.env.*
+!.env.example
+*.log
