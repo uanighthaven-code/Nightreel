@@ -37,8 +37,6 @@ import { playFocusCue } from '../utils/audioCues';
 import type { MediaItem, Profile, ProfileItemState, Room, SourceSettings } from '../types';
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 2];
-const QUALITY_OPTIONS = ['Auto', '1080p', '720p', '480p'] as const;
-type QualityPreset = (typeof QUALITY_OPTIONS)[number];
 const IDLE_HIDE_MS = 5500;
 const SEEK_STEP_SEC = 10;
 const SEEK_FAST_STEP_SEC = 30;
@@ -156,7 +154,6 @@ export function RemotePlayer({
   const [activeSourceId, setActiveSourceId] = useState<string>(() =>
     pickBestSandboxSourceId(item, sourceSettings, itemState?.lastSourceId)
   );
-  const [quality, setQuality] = useState<QualityPreset>('Auto');
   const [showServerPicker, setShowServerPicker] = useState(false);
   const [showQualityPicker, setShowQualityPicker] = useState(false);
 
@@ -287,7 +284,7 @@ export function RemotePlayer({
       flashHud('Paused', 'pause');
       setControlsVisible(true);
       if (currentTimeRef.current > 5) {
-        onRecordPlayback(item, season, episode, 'vidprime', Math.floor(currentTimeRef.current));
+        onRecordPlayback(item, season, episode, activeSourceId, Math.floor(currentTimeRef.current));
         lastSavedTimeRef.current = currentTimeRef.current;
       }
     } else {
@@ -297,7 +294,7 @@ export function RemotePlayer({
       scheduleHide();
     }
     playFocusCue('select', profile.audioCuesEnabled);
-  }, [sendCommand, flashHud, onRecordPlayback, item, season, episode, scheduleHide, profile.audioCuesEnabled]);
+  }, [sendCommand, flashHud, onRecordPlayback, item, season, episode, activeSourceId, scheduleHide, profile.audioCuesEnabled]);
 
   const handleSeekBy = useCallback(
     (deltaSec: number, accelerated = false) => {
@@ -397,17 +394,24 @@ export function RemotePlayer({
     if (next) handleSelectServer(next.id);
   }, [sandboxSources, activeSourceId, handleSelectServer]);
 
-  const handleSelectQuality = useCallback(
-    (preset: QualityPreset) => {
-      setQuality(preset);
-      sendCommand({ action: 'setQuality', quality: preset === 'Auto' ? 'auto' : preset });
-      setShowQualityPicker(false);
-      flashHud(`Quality: ${preset}`, 'speed');
-      window.setTimeout(() => focusPlayButton(), 40);
+  const handleSetSpeed = useCallback(
+    (rate: number) => {
+      setSpeed(rate);
+      sendCommand({ action: 'setSpeed', rate });
+      flashHud(`${rate}×`, 'speed');
+      revealControls(false);
       playFocusCue('select', profile.audioCuesEnabled);
     },
-    [sendCommand, flashHud, focusPlayButton, profile.audioCuesEnabled]
+    [sendCommand, flashHud, revealControls, profile.audioCuesEnabled]
   );
+
+  const handleOpenHostQualityMenu = useCallback(() => {
+    setShowQualityPicker(false);
+    setShowServerPicker(false);
+    setShowEpisodePicker(false);
+    setPointerPassThrough(true);
+    playFocusCue('select', profile.audioCuesEnabled);
+  }, [profile.audioCuesEnabled]);
 
   const handleStepEpisode = useCallback(
     (delta: -1 | 1) => {
@@ -512,7 +516,7 @@ export function RemotePlayer({
       } else if (data.event === 'pause') {
         setIsPlaying(false);
         if (typeof data.currentTime === 'number' && data.currentTime > 5) {
-          onRecordPlayback(item, season, episode, 'vidprime', Math.floor(data.currentTime));
+          onRecordPlayback(item, season, episode, activeSourceId, Math.floor(data.currentTime));
           lastSavedTimeRef.current = data.currentTime;
         }
       } else if (data.event === 'timeupdate') {
@@ -521,7 +525,7 @@ export function RemotePlayer({
           data.currentTime > 10 &&
           Math.abs(data.currentTime - lastSavedTimeRef.current) >= 25
         ) {
-          onRecordPlayback(item, season, episode, 'vidprime', Math.floor(data.currentTime));
+          onRecordPlayback(item, season, episode, activeSourceId, Math.floor(data.currentTime));
           lastSavedTimeRef.current = data.currentTime;
         }
       } else if (data.event === 'ended') {
@@ -531,7 +535,7 @@ export function RemotePlayer({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [item, season, episode, onRecordPlayback, handleFinishEpisode]);
+  }, [item, season, episode, activeSourceId, onRecordPlayback, handleFinishEpisode]);
 
   // Reset state on episode/reload change & poll status once iframe boots
   useEffect(() => {
@@ -893,6 +897,8 @@ export function RemotePlayer({
         press('y', Boolean(pad.buttons[3]?.pressed), () => {
           if (!isMovie) {
             setShowEpisodePicker((v) => !v);
+            setShowServerPicker(false);
+            setShowQualityPicker(false);
             setShowMoodCheck(false);
           } else if (controlsVisibleRef.current && isPlayingRef.current) {
             setControlsVisible(false);
@@ -966,7 +972,7 @@ export function RemotePlayer({
       {/* Edge-to-Edge Sandboxed VidPrime Video Canvas */}
       <iframe
         ref={iframeRef}
-        key={`remote-${season}-${episode}-${reloadNonce}-${shieldEnabled ? 'shield' : 'open'}`}
+        key={`remote-${activeSourceId}-${season}-${episode}-${reloadNonce}-${shieldEnabled ? 'shield' : 'open'}`}
         src={resolved.url}
         title={`${item.title} remote-controlled player`}
         className="absolute inset-0 w-full h-full border-0 bg-black"
@@ -1032,18 +1038,18 @@ export function RemotePlayer({
 
       {/* Pointer Pass-Through Active Banner (when user clicks CC / Audio inside host player) */}
       {pointerPassThrough && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-40 rounded-full bg-amber-400 text-black px-5 py-2 flex items-center gap-3 text-sm font-semibold shadow-2xl">
+        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-40 rounded-full bg-amber-400 text-black px-5 py-2.5 flex items-center gap-3 text-sm font-semibold shadow-2xl whitespace-nowrap">
           <MousePointerClick className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Click inside video for CC / Audio / Quality</span>
+          <span>Tap the video&apos;s gear / CC icon for quality, audio &amp; subtitles</span>
           <button
             type="button"
             onClick={() => {
               setPointerPassThrough(false);
               window.setTimeout(() => focusPlayButton(), 30);
             }}
-            className="px-3 py-1 rounded-full bg-black text-white text-xs font-semibold cursor-pointer"
+            className="px-3.5 py-1.5 rounded-full bg-black text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
           >
-            Back to Remote (P)
+            Back to Remote (P / Esc)
           </button>
         </div>
       )}
@@ -1073,19 +1079,19 @@ export function RemotePlayer({
               <h1 className="font-display text-lg sm:text-2xl font-bold text-white truncate leading-tight">
                 {item.title}
               </h1>
-              <p className="text-xs sm:text-sm text-white/75 truncate flex flex-wrap items-center gap-x-2">
+              <p className="text-xs sm:text-sm text-white/75 flex items-center gap-x-2 min-w-0">
                 {isMovie ? (
-                  <span className="tabular-nums">
+                  <span className="tabular-nums truncate min-w-0">
                     {item.year || 'Movie'}
                     {item.runtimeMin ? ` · ${item.runtimeMin}m` : ''}
                   </span>
                 ) : (
-                  <span className="tabular-nums">
+                  <span className="tabular-nums truncate min-w-0">
                     <span className="font-semibold text-white">S{season}:E{episode}</span>
                     {currentEpMeta?.title ? `  ${currentEpMeta.title}` : ''}
                   </span>
                 )}
-                <span className="text-emerald-300 font-medium flex items-center gap-1">
+                <span className="text-emerald-300 font-medium flex items-center gap-1 shrink-0 whitespace-nowrap">
                   · <Shield className="w-3.5 h-3.5" aria-hidden="true" /> Remote Player
                 </span>
               </p>
@@ -1095,14 +1101,14 @@ export function RemotePlayer({
           <div
             onPointerEnter={chromeEnter}
             onPointerLeave={chromeLeave}
-            className="pointer-events-auto flex flex-wrap items-center justify-end gap-2 shrink-0"
+            className="pointer-events-auto flex items-center justify-end gap-1.5 sm:gap-2 shrink-0 flex-nowrap"
           >
             <button
               type="button"
               data-rp-row="top"
               onClick={() => setShieldEnabled((v) => !v)}
               aria-pressed={shieldEnabled}
-              className={`min-h-[42px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING} ${
+              className={`min-h-[40px] px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING} ${
                 shieldEnabled
                   ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
                   : 'bg-black/55 border border-white/15 text-white/80'
@@ -1113,7 +1119,7 @@ export function RemotePlayer({
               ) : (
                 <ShieldOff className="w-3.5 h-3.5 text-white/55" aria-hidden="true" />
               )}
-              Shield: {shieldEnabled ? 'On' : 'Off'}
+              <span className="hidden lg:inline">Shield: </span>{shieldEnabled ? 'On' : 'Off'}
             </button>
 
             <button
@@ -1121,7 +1127,7 @@ export function RemotePlayer({
               data-rp-row="top"
               onClick={() => setPointerPassThrough(true)}
               title="Tap inside video for CC, audio, or quality (P)"
-              className={`min-h-[42px] px-3.5 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+              className={`min-h-[40px] px-3 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
             >
               <MousePointerClick className="w-3.5 h-3.5" aria-hidden="true" />
               CC / Audio
@@ -1138,7 +1144,7 @@ export function RemotePlayer({
                 setShowMoodCheck(false);
               }}
               aria-expanded={showServerPicker}
-              className={`min-h-[42px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING} ${
+              className={`min-h-[40px] px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING} ${
                 showServerPicker
                   ? 'bg-cyan-400 text-slate-950'
                   : 'bg-black/55 border border-white/15 hover:bg-white/15 text-white/95'
@@ -1159,14 +1165,14 @@ export function RemotePlayer({
                 setShowMoodCheck(false);
               }}
               aria-expanded={showQualityPicker}
-              className={`min-h-[42px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING} ${
+              className={`min-h-[40px] px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING} ${
                 showQualityPicker
                   ? 'bg-cyan-400 text-slate-950'
                   : 'bg-black/55 border border-white/15 hover:bg-white/15 text-white/95'
               }`}
             >
               <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-              {quality}
+              Stream Menu
             </button>
 
             <button
@@ -1175,30 +1181,30 @@ export function RemotePlayer({
               onClick={handleReloadStream}
               aria-label="Reload stream"
               title="Reload stream (R)"
-              className={`min-h-[42px] px-3.5 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+              className={`min-h-[40px] px-3 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Reload</span>
+              <span className="hidden xl:inline">Reload</span>
             </button>
 
             <button
               type="button"
               data-rp-row="top"
               onClick={onSwitchMultiServer}
-              className={`min-h-[42px] px-3.5 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+              className={`min-h-[40px] px-3 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/90 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
             >
               <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">Multi-server</span>
+              <span className="hidden lg:inline">Multi-server</span>
             </button>
 
             <button
               type="button"
               data-rp-row="top"
               onClick={onOpenFullControls}
-              className={`min-h-[42px] px-3.5 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/85 flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+              className={`min-h-[40px] px-3 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/85 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Full controls</span>
+              <span className="hidden lg:inline">All servers</span>
             </button>
 
             <button
@@ -1206,7 +1212,7 @@ export function RemotePlayer({
               data-rp-row="top"
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-              className={`w-11 h-11 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-white flex items-center justify-center cursor-pointer ${FOCUS_RING}`}
+              className={`w-10 h-10 rounded-full bg-black/55 border border-white/15 hover:bg-white/15 text-white flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
             >
               {isFullscreen ? (
                 <Minimize2 className="w-4 h-4" aria-hidden="true" />
@@ -1243,7 +1249,7 @@ export function RemotePlayer({
                   Switch Server (3 sandboxed servers)
                 </h2>
                 <p className="text-xs text-white/60 mt-0.5">
-                  Press S anytime to cycle servers. Upstream mirrors route through VidPrime&apos;s adaptive stream cluster.
+                  Press S anytime to cycle servers. Note: CineSrc and VidSrc PM currently route through VidPrime upstream — open All servers for separate hosts like VidLink or VidSrc TO.
                 </p>
               </div>
               <button
@@ -1282,74 +1288,130 @@ export function RemotePlayer({
                 type="button"
                 data-rp-row="servers"
                 onClick={onOpenFullControls}
-                className={`min-h-[48px] px-4 rounded-xl bg-white/5 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/80 cursor-pointer ${FOCUS_RING}`}
+                className={`min-h-[48px] px-4 rounded-xl bg-white/5 border border-white/15 hover:bg-white/15 text-xs font-semibold text-white/85 cursor-pointer ${FOCUS_RING}`}
               >
-                All 9 servers
+                All servers (VidLink / VidSrc TO)
               </button>
             </div>
           </div>
         )}
 
-        {/* Quality & Stream Controls Drawer */}
+        {/* Honest Stream & Quality Menu Drawer (real working remote controls + 1-press access to host quality menu) */}
         {showQualityPicker && (
           <div
             onPointerEnter={chromeEnter}
             onPointerLeave={chromeLeave}
-            className="pointer-events-auto mb-5 rounded-2xl bg-[#101014]/95 border border-white/15 p-4 sm:p-5 space-y-3 shadow-2xl max-w-3xl"
+            className="pointer-events-auto mb-5 rounded-2xl bg-[#101014]/95 border border-white/15 p-4 sm:p-5 space-y-4 shadow-2xl max-w-4xl"
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
                   <Settings className="w-4 h-4 text-cyan-300" aria-hidden="true" />
-                  Video Quality &amp; Stream Menu
+                  Stream &amp; Quality Menu
                 </h2>
-                <p className="text-xs text-white/60 mt-0.5">
-                  Preferred quality is requested directly; use the player&apos;s own menu if the stream host locks Auto.
+                <p className="text-xs text-white/65 mt-1 max-w-2xl leading-relaxed">
+                  Resolution and internal stream mirrors are controlled inside the video host&apos;s own menu (remote API doesn&apos;t expose quality switching). Open it below to pick resolution, audio, or subtitles, then press P or Esc to return.
                 </p>
               </div>
               <button
                 type="button"
                 data-rp-row="quality"
                 onClick={handleBackAction}
-                aria-label="Close quality menu"
+                aria-label="Close stream menu"
                 className={`w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0 cursor-pointer ${FOCUS_RING}`}
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {QUALITY_OPTIONS.map((preset) => {
-                const selected = quality === preset;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    data-rp-row="quality"
-                    data-rp-active-quality={selected ? 'true' : undefined}
-                    onClick={() => handleSelectQuality(preset)}
-                    className={`min-h-[48px] px-5 rounded-xl font-semibold text-sm flex items-center gap-2 cursor-pointer border ${FOCUS_RING} ${
-                      selected
-                        ? 'bg-white border-white text-black'
-                        : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
-                    }`}
-                  >
-                    {preset}
-                    {selected && <Check className="w-4 h-4 stroke-[3]" aria-hidden="true" />}
-                  </button>
-                );
-              })}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                data-rp-row="quality"
+                data-rp-active-quality="true"
+                onClick={handleOpenHostQualityMenu}
+                className={`min-h-[48px] px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-sm flex items-center gap-2 cursor-pointer ${FOCUS_RING}`}
+              >
+                <MousePointerClick className="w-4 h-4" aria-hidden="true" />
+                Open Quality / CC / Audio Menu
+              </button>
+
+              <button
+                type="button"
+                data-rp-row="quality"
+                onClick={() => setShieldEnabled((v) => !v)}
+                aria-pressed={shieldEnabled}
+                className={`min-h-[48px] px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING} ${
+                  shieldEnabled
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-white/10 border-white/15 text-white/85'
+                }`}
+              >
+                {shieldEnabled ? (
+                  <Shield className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+                ) : (
+                  <ShieldOff className="w-4 h-4 text-white/60" aria-hidden="true" />
+                )}
+                Shield: {shieldEnabled ? 'On' : 'Off'}
+              </button>
+
               <button
                 type="button"
                 data-rp-row="quality"
                 onClick={() => {
                   setShowQualityPicker(false);
-                  setPointerPassThrough(true);
+                  handleReloadStream();
                 }}
-                className={`min-h-[48px] px-4 rounded-xl bg-cyan-400/20 border border-cyan-400/60 hover:bg-cyan-400/30 text-cyan-200 text-xs font-semibold flex items-center gap-2 cursor-pointer ${FOCUS_RING}`}
+                className={`min-h-[48px] px-4 rounded-xl bg-white/10 border border-white/15 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
               >
-                <MousePointerClick className="w-4 h-4" aria-hidden="true" />
-                Open host quality / CC menu
+                <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                Reload stream
               </button>
+
+              <button
+                type="button"
+                data-rp-row="quality"
+                onClick={() => {
+                  setShowQualityPicker(false);
+                  setShowServerPicker(true);
+                }}
+                className={`min-h-[48px] px-4 rounded-xl bg-white/10 border border-white/15 hover:bg-white/20 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${FOCUS_RING}`}
+              >
+                <Server className="w-4 h-4" aria-hidden="true" />
+                Switch server
+              </button>
+
+              <button
+                type="button"
+                data-rp-row="quality"
+                onClick={onOpenFullControls}
+                className={`min-h-[48px] px-4 rounded-xl bg-white/5 border border-white/15 hover:bg-white/15 text-white/85 text-xs font-semibold whitespace-nowrap cursor-pointer ${FOCUS_RING}`}
+              >
+                Try other hosts
+              </button>
+            </div>
+
+            <div className="pt-2 border-t border-white/10 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-white/60 mr-1">Playback speed</span>
+              {SPEED_OPTIONS.map((rate) => {
+                const selected = speed === rate;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    data-rp-row="quality"
+                    aria-pressed={selected}
+                    onClick={() => handleSetSpeed(rate)}
+                    className={`min-h-[38px] px-3.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${FOCUS_RING} ${
+                      selected
+                        ? 'bg-white border-white text-black'
+                        : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
+                    }`}
+                  >
+                    {rate}×
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -1742,6 +1804,8 @@ export function RemotePlayer({
                   data-rp-episodes-btn="true"
                   onClick={() => {
                     setShowEpisodePicker((v) => !v);
+                    setShowServerPicker(false);
+                    setShowQualityPicker(false);
                     setShowMoodCheck(false);
                   }}
                   aria-expanded={showEpisodePicker}

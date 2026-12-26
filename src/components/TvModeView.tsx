@@ -11,6 +11,7 @@ import {
   Clock,
   Shuffle,
   LogOut,
+  Search,
   User,
 } from 'lucide-react';
 import { buildTvRows, stepTvFocus, type TvCategory, type TvFocusState } from '../utils/tvMode';
@@ -28,6 +29,7 @@ interface TvModeViewProps {
   onPlayItem: (item: MediaItem, season?: number, episode?: number) => void;
   onOpenItem: (item: MediaItem) => void;
   onToggleWatchlist: (item: MediaItem) => void;
+  onOpenSearch: () => void;
   onOpenTonightPick: () => void;
   onOpenProfiles: () => void;
   onExitTvMode: () => void;
@@ -46,6 +48,13 @@ const NAV_ITEMS: Array<{ id: TvCategory; label: string; Icon: typeof Home }> = [
   { id: 'anime', label: 'Anime', Icon: Sparkles },
   { id: 'watchlist', label: 'Saved', Icon: Bookmark },
 ];
+
+const RAIL_SEARCH_IDX = 0;
+const RAIL_NAV_OFFSET = 1;
+const RAIL_TONIGHT_IDX = RAIL_NAV_OFFSET + NAV_ITEMS.length;
+const RAIL_PROFILE_IDX = RAIL_TONIGHT_IDX + 1;
+const RAIL_EXIT_IDX = RAIL_PROFILE_IDX + 1;
+const TOTAL_RAIL_ITEMS = RAIL_EXIT_IDX + 1;
 
 interface TvPosterTileProps {
   item: MediaItem;
@@ -134,21 +143,21 @@ export function TvModeView({
   onPlayItem,
   onOpenItem,
   onToggleWatchlist,
+  onOpenSearch,
   onOpenTonightPick,
   onOpenProfiles,
   onExitTvMode,
 }: TvModeViewProps) {
   const [category, setCategory] = useState<TvCategory>('home');
   const [focus, setFocus] = useState<TvFocusState>({ row: 0, col: 0, rowCols: {} });
-  const [zone, setZone] = useState<'grid' | 'hero' | 'rail'>('grid');
-  const [railIdx, setRailIdx] = useState(0);
+  const [zone, setZone] = useState<'grid' | 'hero' | 'top' | 'rail'>('grid');
+  const [railIdx, setRailIdx] = useState(RAIL_NAV_OFFSET);
   const [heroIdx, setHeroIdx] = useState(0);
   const [railExpanded, setRailExpanded] = useState(false);
   const wheelLockRef = useRef(0);
   const lastPadMoveRef = useRef(0);
   const lastPadBtnRef = useRef<Record<string, boolean>>({});
   const audioOn = Boolean(profile.audioCuesEnabled);
-  const TOTAL_RAIL_ITEMS = NAV_ITEMS.length + 3; // + Tonight's Pick, Switch Profile, Exit TV Mode
 
   const rows = useMemo(
     () => buildTvRows(catalog, itemStates, recommendations, category),
@@ -179,16 +188,20 @@ export function TvModeView({
   const activateRailItem = useCallback(
     (idx: number) => {
       playFocusCue('select', audioOn);
-      if (idx < NAV_ITEMS.length) {
-        setCategory(NAV_ITEMS[idx].id);
+      if (idx === RAIL_SEARCH_IDX) {
+        setRailExpanded(false);
+        setZone('grid');
+        onOpenSearch();
+      } else if (idx >= RAIL_NAV_OFFSET && idx < RAIL_TONIGHT_IDX) {
+        setCategory(NAV_ITEMS[idx - RAIL_NAV_OFFSET].id);
         setFocus({ row: 0, col: 0, rowCols: {} });
         setZone('grid');
         setRailExpanded(false);
-      } else if (idx === NAV_ITEMS.length) {
+      } else if (idx === RAIL_TONIGHT_IDX) {
         setRailExpanded(false);
         setZone('grid');
         onOpenTonightPick();
-      } else if (idx === NAV_ITEMS.length + 1) {
+      } else if (idx === RAIL_PROFILE_IDX) {
         setRailExpanded(false);
         setZone('grid');
         onOpenProfiles();
@@ -196,7 +209,7 @@ export function TvModeView({
         onExitTvMode();
       }
     },
-    [audioOn, onOpenTonightPick, onOpenProfiles, onExitTvMode]
+    [audioOn, onOpenSearch, onOpenTonightPick, onOpenProfiles, onExitTvMode]
   );
 
   const activateHeroItem = useCallback(
@@ -231,12 +244,26 @@ export function TvModeView({
         return;
       }
 
+      if (zone === 'top') {
+        if (dir === 'left') {
+          setZone('rail');
+          setRailExpanded(true);
+          setRailIdx(RAIL_SEARCH_IDX);
+          playFocusCue('tick', audioOn);
+        } else if (dir === 'down') {
+          setZone(featuredItem ? 'hero' : 'grid');
+          playFocusCue('tick', audioOn);
+        }
+        return;
+      }
+
       if (zone === 'hero') {
         if (dir === 'left') {
           if (heroIdx === 0) {
             setZone('rail');
             setRailExpanded(true);
-            setRailIdx(NAV_ITEMS.findIndex((n) => n.id === category));
+            const catIdx = NAV_ITEMS.findIndex((n) => n.id === category);
+            setRailIdx(RAIL_NAV_OFFSET + Math.max(0, catIdx));
           } else {
             setHeroIdx((i) => i - 1);
           }
@@ -246,6 +273,9 @@ export function TvModeView({
             setHeroIdx((i) => i + 1);
             playFocusCue('tick', audioOn);
           }
+        } else if (dir === 'up') {
+          setZone('top');
+          playFocusCue('tick', audioOn);
         } else if (dir === 'down' && rows.length > 0) {
           setZone('grid');
           playFocusCue('tick', audioOn);
@@ -258,6 +288,8 @@ export function TvModeView({
         if (dir === 'left') {
           setZone('rail');
           setRailExpanded(true);
+        } else if (dir === 'up') {
+          setZone('top');
         }
         return;
       }
@@ -273,7 +305,7 @@ export function TvModeView({
         setZone('rail');
         setRailExpanded(true);
         const catIdx = NAV_ITEMS.findIndex((n) => n.id === category);
-        setRailIdx(catIdx >= 0 ? catIdx : 0);
+        setRailIdx(RAIL_NAV_OFFSET + Math.max(0, catIdx));
         playFocusCue('tick', audioOn);
         return;
       }
@@ -286,7 +318,7 @@ export function TvModeView({
         return next;
       });
     },
-    [zone, heroIdx, category, focus.row, focus.col, featuredItem, rows.length, rowLengths, audioOn, TOTAL_RAIL_ITEMS]
+    [zone, heroIdx, category, focus.row, focus.col, featuredItem, rows.length, rowLengths, audioOn]
   );
 
   // Deterministic keyboard navigation across all 3 zones (zero cursor required!)
@@ -312,6 +344,9 @@ export function TvModeView({
         e.preventDefault();
         if (zone === 'rail') {
           activateRailItem(railIdx);
+        } else if (zone === 'top') {
+          playFocusCue('select', audioOn);
+          onOpenSearch();
         } else if (zone === 'hero') {
           activateHeroItem(heroIdx);
         } else if (featuredItem) {
@@ -328,7 +363,7 @@ export function TvModeView({
           setZone('rail');
           setRailExpanded(true);
           const catIdx = NAV_ITEMS.findIndex((n) => n.id === category);
-          setRailIdx(catIdx >= 0 ? catIdx : 0);
+          setRailIdx(RAIL_NAV_OFFSET + Math.max(0, catIdx));
           playFocusCue('back', audioOn);
         } else {
           setRailExpanded(false);
@@ -353,6 +388,7 @@ export function TvModeView({
     activateHeroItem,
     featuredItem,
     featuredState,
+    onOpenSearch,
     onPlayItem,
     onOpenItem,
     onExitTvMode,
@@ -396,6 +432,9 @@ export function TvModeView({
         if (aPressed && !lastPadBtnRef.current.a) {
           if (zone === 'rail') {
             activateRailItem(railIdx);
+          } else if (zone === 'top') {
+            playFocusCue('select', audioOn);
+            onOpenSearch();
           } else if (zone === 'hero') {
             activateHeroItem(heroIdx);
           } else if (featuredItem) {
@@ -421,7 +460,7 @@ export function TvModeView({
             setZone('rail');
             setRailExpanded(true);
             const catIdx = NAV_ITEMS.findIndex((n) => n.id === category);
-            setRailIdx(catIdx >= 0 ? catIdx : 0);
+            setRailIdx(RAIL_NAV_OFFSET + Math.max(0, catIdx));
             playFocusCue('back', audioOn);
           }
         }
@@ -442,6 +481,7 @@ export function TvModeView({
     activateHeroItem,
     featuredItem,
     featuredState,
+    onOpenSearch,
     onPlayItem,
     onOpenItem,
     onExitTvMode,
@@ -510,7 +550,26 @@ export function TvModeView({
           </div>
 
           <nav className="space-y-1.5">
-            {NAV_ITEMS.map(({ id, label, Icon }, idx) => {
+            <button
+              type="button"
+              onMouseEnter={() => {
+                setRailIdx(RAIL_SEARCH_IDX);
+                setZone('rail');
+              }}
+              onClick={() => activateRailItem(RAIL_SEARCH_IDX)}
+              aria-label="Search"
+              className={`w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap cursor-pointer transition-transform ${
+                zone === 'rail' && railIdx === RAIL_SEARCH_IDX
+                  ? 'bg-cyan-400 text-slate-950 font-semibold ring-[3px] ring-white scale-[1.03]'
+                  : 'text-cyan-200 border border-cyan-400/25 bg-cyan-400/10 hover:bg-cyan-400/20'
+              }`}
+            >
+              <Search className="w-5 h-5 shrink-0" aria-hidden="true" />
+              {railExpanded && <span className="text-sm font-medium">Search</span>}
+            </button>
+
+            {NAV_ITEMS.map(({ id, label, Icon }, i) => {
+              const idx = RAIL_NAV_OFFSET + i;
               const active = category === id;
               const isFocused = zone === 'rail' && railIdx === idx;
               return (
@@ -540,13 +599,13 @@ export function TvModeView({
             <button
               type="button"
               onMouseEnter={() => {
-                setRailIdx(NAV_ITEMS.length);
+                setRailIdx(RAIL_TONIGHT_IDX);
                 setZone('rail');
               }}
-              onClick={() => activateRailItem(NAV_ITEMS.length)}
+              onClick={() => activateRailItem(RAIL_TONIGHT_IDX)}
               aria-label="Tonight's Pick"
               className={`w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap cursor-pointer transition-transform ${
-                zone === 'rail' && railIdx === NAV_ITEMS.length
+                zone === 'rail' && railIdx === RAIL_TONIGHT_IDX
                   ? 'bg-cyan-400 text-slate-950 font-semibold ring-[3px] ring-white scale-[1.03]'
                   : 'text-slate-400 border border-transparent hover:text-white hover:bg-[#162032]/80'
               }`}
@@ -561,13 +620,13 @@ export function TvModeView({
           <button
             type="button"
             onMouseEnter={() => {
-              setRailIdx(NAV_ITEMS.length + 1);
+              setRailIdx(RAIL_PROFILE_IDX);
               setZone('rail');
             }}
-            onClick={() => activateRailItem(NAV_ITEMS.length + 1)}
+            onClick={() => activateRailItem(RAIL_PROFILE_IDX)}
             aria-label={`Profile: ${profile.name}`}
             className={`w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap cursor-pointer transition-transform ${
-              zone === 'rail' && railIdx === NAV_ITEMS.length + 1
+              zone === 'rail' && railIdx === RAIL_PROFILE_IDX
                 ? 'bg-cyan-400 text-slate-950 font-semibold ring-[3px] ring-white scale-[1.03]'
                 : 'text-slate-300 hover:bg-[#162032]/80'
             }`}
@@ -585,13 +644,13 @@ export function TvModeView({
           <button
             type="button"
             onMouseEnter={() => {
-              setRailIdx(NAV_ITEMS.length + 2);
+              setRailIdx(RAIL_EXIT_IDX);
               setZone('rail');
             }}
-            onClick={() => activateRailItem(NAV_ITEMS.length + 2)}
+            onClick={() => activateRailItem(RAIL_EXIT_IDX)}
             aria-label="Exit TV Mode"
             className={`w-full min-h-[46px] px-2.5 rounded-xl flex items-center gap-3.5 overflow-hidden whitespace-nowrap cursor-pointer transition-transform ${
-              zone === 'rail' && railIdx === NAV_ITEMS.length + 2
+              zone === 'rail' && railIdx === RAIL_EXIT_IDX
                 ? 'bg-cyan-400 text-slate-950 font-semibold ring-[3px] ring-white scale-[1.03]'
                 : 'text-slate-400 hover:text-cyan-300 hover:bg-[#162032]/80'
             }`}
@@ -604,6 +663,32 @@ export function TvModeView({
 
       {/* Main Content Stage (overscan-safe padding) */}
       <div className="relative z-10 h-full pl-[96px] sm:pl-[108px] pr-6 sm:pr-12 pt-7 sm:pt-9 flex flex-col">
+        {/* Top-Right Visible Search Trigger */}
+        <button
+          type="button"
+          onMouseEnter={() => setZone('top')}
+          onClick={() => {
+            playFocusCue('select', audioOn);
+            onOpenSearch();
+          }}
+          aria-label="Search titles"
+          className={`absolute top-6 right-6 sm:right-12 z-20 min-h-[46px] px-5 rounded-full border text-sm font-semibold flex items-center gap-2.5 backdrop-blur-sm cursor-pointer transition-transform focus:outline-none ${
+            zone === 'top'
+              ? 'bg-cyan-400 border-white text-slate-950 ring-[3px] ring-white scale-[1.05]'
+              : 'bg-[#0D1322]/85 border-[#2A3B59] text-slate-100 hover:border-cyan-400 hover:text-cyan-200'
+          }`}
+        >
+          <Search className="w-4 h-4" aria-hidden="true" />
+          <span>Search</span>
+          <span
+            className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded ${
+              zone === 'top' ? 'bg-slate-950/15 text-slate-950' : 'bg-white/10 text-slate-300'
+            }`}
+          >
+            /
+          </span>
+        </button>
+
         {/* Top Live Spotlight Billboard */}
         <section className="shrink-0 h-[40vh] min-h-[250px] max-h-[340px] flex flex-col justify-end pb-5 max-w-2xl">
           {featuredItem ? (
@@ -790,7 +875,7 @@ export function TvModeView({
 
         {/* Subtle Remote Hint Strip */}
         <div className="shrink-0 h-9 flex items-center justify-between text-[11px] text-slate-500 border-t border-white/5">
-          <span>Arrows / D-pad everywhere · Left for menu · Up for hero · Enter to open · Space to play</span>
+          <span>Arrows / D-pad everywhere · Left for menu · Up for Search · / Search · Enter to open · Space to play</span>
           <button
             type="button"
             onClick={onExitTvMode}

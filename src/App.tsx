@@ -55,6 +55,7 @@ import { ProfileRoomModal } from './components/ProfileRoomModal';
 import { BackupQrModal } from './components/BackupQrModal';
 import { UndoToast } from './components/UndoToast';
 import { TvModeView } from './components/TvModeView';
+import { TvSearchOverlay } from './components/TvSearchOverlay';
 import { StartupPrompt } from './components/StartupPrompt';
 import type {
   Collection,
@@ -96,6 +97,7 @@ export default function App() {
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showTvSearch, setShowTvSearch] = useState(false);
   const [recapSection, setRecapSection] = useState<'overview' | 'journal'>('overview');
   const [tvMode, setTvMode] = useState<boolean>(() => {
     try {
@@ -361,29 +363,38 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName;
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
-        setSelectedItem(null);
-        setShowTonightPick(false);
-        setShowAddCustom(false);
-        setShowProfileModal(false);
-        setShowBackupModal(false);
+        if (selectedItem) setSelectedItem(null);
+        else if (showTonightPick) setShowTonightPick(false);
+        else if (showAddCustom) setShowAddCustom(false);
+        else if (showProfileModal) setShowProfileModal(false);
+        else if (showBackupModal) setShowBackupModal(false);
+        else if (showTvSearch) setShowTvSearch(false);
         return;
       }
       if (isInput) return;
       if (e.key === '/') {
         e.preventDefault();
-        setActiveTab('discover');
-        window.setTimeout(() => document.getElementById('discover-search')?.focus(), 40);
+        if (tvMode) {
+          setShowTvSearch(true);
+        } else {
+          setActiveTab('discover');
+          window.setTimeout(() => document.getElementById('discover-search')?.focus(), 40);
+        }
       } else if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        setTvMode((prev) => !prev);
+        setTvMode((prev) => {
+          if (prev) setShowTvSearch(false);
+          return !prev;
+        });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playingSession]);
+  }, [playingSession, tvMode, selectedItem, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showTvSearch]);
 
   const anyOverlayOpen = Boolean(
     showStartupPrompt ||
+    showTvSearch ||
     playingSession ||
     selectedItem ||
     showTonightPick ||
@@ -407,6 +418,7 @@ export default function App() {
       else if (showAddCustom) setShowAddCustom(false);
       else if (showProfileModal) setShowProfileModal(false);
       else if (showBackupModal) setShowBackupModal(false);
+      else if (showTvSearch) setShowTvSearch(false);
       else if (activeTab !== 'home') setActiveTab('home');
     },
   });
@@ -826,9 +838,13 @@ export default function App() {
             upsertItemState(item, { status: isSaved ? 'dismissed' : 'watchlist', priority: existing?.priority || 'normal' });
             notify(isSaved ? `Removed "${item.title}" from Watchlist` : `Saved "${item.title}" to Watchlist`);
           }}
+          onOpenSearch={() => setShowTvSearch(true)}
           onOpenTonightPick={() => setShowTonightPick(true)}
           onOpenProfiles={() => setShowProfileModal(true)}
-          onExitTvMode={() => setTvMode(false)}
+          onExitTvMode={() => {
+            setShowTvSearch(false);
+            setTvMode(false);
+          }}
         />
       ) : (
         <>
@@ -1078,6 +1094,18 @@ export default function App() {
         </div>
       </footer>
         </>
+      )}
+
+      {/* TV Mode Zero-Cursor Search Overlay (pauses while details or player is open) */}
+      {showTvSearch && tvMode && !selectedItem && !playingSession && (
+        <TvSearchOverlay
+          catalog={unifiedCatalog}
+          itemStates={activeItemStates}
+          audioCuesEnabled={Boolean(activeProfile.audioCuesEnabled)}
+          onClose={() => setShowTvSearch(false)}
+          onOpenItem={handleOpenItem}
+          onPlayItem={handlePlayItem}
+        />
       )}
 
       {/* Modals & Fullscreen Player */}
