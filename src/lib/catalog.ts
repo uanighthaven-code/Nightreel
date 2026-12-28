@@ -1,4 +1,30 @@
-import type { CatalogHealth, CustomEntry, MediaItem, ScheduleEntry } from '../types';
+import type { CatalogHealth, CuratedListSummary, CustomEntry, MediaItem, ScheduleEntry } from '../types';
+
+export function compactMediaItemForStorage(item: MediaItem): MediaItem {
+  return {
+    id: item.id,
+    title: item.title,
+    type: item.type,
+    year: item.year,
+    runtimeMin: item.runtimeMin,
+    rating: item.rating,
+    popularity: item.popularity,
+    genres: (item.genres || []).slice(0, 5),
+    overview: (item.overview || '').slice(0, 240),
+    posterUrl: item.posterUrl,
+    backdropUrl: item.backdropUrl,
+    cast: [],
+    directors: [],
+    triggerWarnings: [],
+    tmdbId: item.tmdbId,
+    imdbId: item.imdbId,
+    tvmazeId: item.tvmazeId,
+    malId: item.malId,
+    customEmbedUrl: item.customEmbedUrl,
+    sourceProvider: item.sourceProvider,
+    isCustom: item.isCustom,
+  };
+}
 
 export async function fetchCatalogHealth(): Promise<CatalogHealth> {
   try {
@@ -77,6 +103,83 @@ export async function fetchCollection(collectionId: string): Promise<{
   } catch {
     return null;
   }
+}
+
+export async function fetchCuratedLists(): Promise<CuratedListSummary[]> {
+  try {
+    const res = await fetch('/api/catalog/curated-lists');
+    if (!res.ok) return [];
+    const data = (await res.json()) as { lists?: CuratedListSummary[] };
+    return Array.isArray(data.lists) ? data.lists : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchCuratedListItems(
+  listId: string,
+  limit = 32
+): Promise<{
+  name: string;
+  description?: string;
+  sourceLabel?: string;
+  items: MediaItem[];
+} | null> {
+  try {
+    const res = await fetch(`/api/catalog/curated-lists/${encodeURIComponent(listId)}?limit=${limit}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      list?: { name?: string; description?: string; sourceLabel?: string };
+      items?: MediaItem[];
+    };
+    if (!Array.isArray(data.items)) return null;
+    return {
+      name: data.list?.name || 'Community List',
+      description: data.list?.description,
+      sourceLabel: data.list?.sourceLabel,
+      items: data.items,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function importExternalList(payload: {
+  url?: string;
+  rawText?: string;
+  listName?: string;
+}): Promise<{
+  name: string;
+  source: 'imdb' | 'letterboxd' | 'trakt' | 'tmdb' | 'csv' | 'text';
+  sourceUrl?: string;
+  items: MediaItem[];
+  unresolvedCount: number;
+  warning?: string;
+  error?: string;
+}> {
+  const res = await fetch('/api/catalog/import-list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      name: payload.listName || 'Imported List',
+      source: 'text',
+      items: [],
+      unresolvedCount: 0,
+      error: data?.error || 'Could not import that list right now.',
+    };
+  }
+  return {
+    name: data.name || payload.listName || 'Imported List',
+    source: data.source || 'text',
+    sourceUrl: data.sourceUrl,
+    items: Array.isArray(data.items) ? data.items : [],
+    unresolvedCount: Number(data.unresolvedCount || 0),
+    warning: data.warning,
+  };
 }
 
 export function customEntryToMediaItem(entry: CustomEntry): MediaItem {

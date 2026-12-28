@@ -1,9 +1,89 @@
 import type { EraFilter, MediaItem, MediaType } from '../types';
 
+export type MoodPresetId =
+  | 'all'
+  | 'edge'
+  | 'feel-good'
+  | 'mind-bending'
+  | 'dark'
+  | 'epic'
+  | 'quick';
+
+export interface MoodPreset {
+  id: MoodPresetId;
+  label: string;
+  description: string;
+  genres: string[];
+  keywords: RegExp;
+  maxRuntimeMin?: number;
+}
+
+export const MOOD_PRESETS: MoodPreset[] = [
+  {
+    id: 'edge',
+    label: 'Edge of seat',
+    description: 'Fast thrills, chases, and tense twists',
+    genres: ['action', 'thriller', 'action & adventure', 'crime'],
+    keywords: /\b(heist|assassin|manhunt|kidnap|hostage|espionage|covert|survival|high-stakes|conspiracy|cat-and-mouse)\b/i,
+  },
+  {
+    id: 'feel-good',
+    label: 'Feel-good',
+    description: 'Warm, funny, uplifting watches',
+    genres: ['comedy', 'family', 'romance', 'music'],
+    keywords: /\b(heartwarming|uplifting|friendship|rom-com|hilarious|charming|wholesome|feel-good|coming-of-age)\b/i,
+  },
+  {
+    id: 'mind-bending',
+    label: 'Mind-bending',
+    description: 'Sci-fi, mystery, and layered plots',
+    genres: ['sci-fi', 'sci-fi & fantasy', 'mystery'],
+    keywords: /\b(time travel|time loop|parallel universe|alternate reality|simulation|paradox|quantum|dimension|mind-bending|amnesia|telepath|psychic|multiverse)\b/i,
+  },
+  {
+    id: 'dark',
+    label: 'Dark & gritty',
+    description: 'Shadows, crime, horror, heavy stakes',
+    genres: ['horror', 'crime', 'war & politics'],
+    keywords: /\b(serial killer|murderer|haunted|exorcism|dystopian|vengeance|noir|cartel|corrupt|sinister|occult|gruesome)\b/i,
+  },
+  {
+    id: 'epic',
+    label: 'Epic worlds',
+    description: 'Grand fantasy, adventure, big scope',
+    genres: ['fantasy', 'adventure', 'sci-fi & fantasy', 'history'],
+    keywords: /\b(kingdom|empire|dynasty|dragon|galaxy|mythic|prophecy|rebellion|throne|odyssey|quest)\b/i,
+  },
+  {
+    id: 'quick',
+    label: 'Quick watch',
+    description: 'Crisp episodes or movies under 105 min',
+    genres: [],
+    keywords: /.^/,
+    maxRuntimeMin: 105,
+  },
+];
+
+export function matchesMoodPreset(item: MediaItem, moodId: MoodPresetId): boolean {
+  if (!moodId || moodId === 'all') return true;
+  const preset = MOOD_PRESETS.find((m) => m.id === moodId);
+  if (!preset) return true;
+  if (moodId === 'quick') {
+    const rt = item.runtimeMin || 0;
+    if (item.type === 'movie') return rt > 0 && rt <= 105;
+    return rt > 0 && rt <= 38;
+  }
+  const genreLower = (item.genres || []).map((g) => g.toLowerCase());
+  const genreMatch = preset.genres.some((g) => genreLower.includes(g));
+  const textMatch = preset.keywords.test(`${item.title} ${item.overview}`);
+  return genreMatch || textMatch;
+}
+
 export interface DiscoverFilterState {
   type: MediaType | 'all';
   genre: string;
   era: EraFilter;
+  mood: MoodPresetId;
   minRating: number;
   hiddenGemsOnly: boolean;
   creditQuery: string;
@@ -15,6 +95,7 @@ export const DEFAULT_DISCOVER_FILTERS: DiscoverFilterState = {
   type: 'all',
   genre: 'all',
   era: 'all',
+  mood: 'all',
   minRating: 0,
   hiddenGemsOnly: false,
   creditQuery: '',
@@ -49,6 +130,7 @@ export function filterCatalog(items: MediaItem[], filters: DiscoverFilterState):
       return false;
     }
     if (!matchesEra(item.year, filters.era)) return false;
+    if (filters.mood && filters.mood !== 'all' && !matchesMoodPreset(item, filters.mood)) return false;
     if (filters.minRating > 0 && (item.rating || 0) < filters.minRating) return false;
     if (filters.hiddenGemsOnly && !isHiddenGem(item)) return false;
     if (creditLower) {

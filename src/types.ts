@@ -7,6 +7,7 @@ export type EraFilter = 'all' | '80s' | '90s' | '2000s' | '2010s' | 'new';
 export type NavTab =
   | 'home'
   | 'discover'
+  | 'lists'
   | 'watchlist'
   | 'calendar'
   | 'foryou'
@@ -195,6 +196,28 @@ export interface NightReelStore {
   activeProfileId: string | null;
   unlockedProfileIds: string[];
   watchDatesByProfile: Record<string, string[]>;
+  importedListsByProfile?: Record<string, ImportedList[]>;
+}
+
+export interface ImportedList {
+  id: string;
+  name: string;
+  source: 'imdb' | 'letterboxd' | 'trakt' | 'tmdb' | 'curated' | 'csv' | 'text' | 'merged';
+  curatedId?: string;
+  sourceUrl?: string;
+  description?: string;
+  itemIds: string[];
+  items: MediaItem[];
+  importedAt: string;
+}
+
+export interface CuratedListSummary {
+  id: string;
+  name: string;
+  sourceLabel: string;
+  category: 'All-Time' | 'Movies' | 'Series & Anime' | 'Mood & Genre';
+  description: string;
+  count: number;
 }
 
 export interface ScheduleEntry {

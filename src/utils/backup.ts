@@ -27,6 +27,7 @@ export function createEmptyStore(): NightReelStore {
     activeProfileId: null,
     unlockedProfileIds: [],
     watchDatesByProfile: {},
+    importedListsByProfile: {},
   };
 }
 
@@ -85,6 +86,10 @@ export function validateAndParseBackup(rawJson: string): {
       activeProfileId: parsed.activeProfileId || parsed.profiles[0]?.id || null,
       unlockedProfileIds: [],
       watchDatesByProfile: parsed.watchDatesByProfile || {},
+      importedListsByProfile:
+        parsed.importedListsByProfile && typeof parsed.importedListsByProfile === 'object'
+          ? parsed.importedListsByProfile
+          : {},
     };
     return {
       store,

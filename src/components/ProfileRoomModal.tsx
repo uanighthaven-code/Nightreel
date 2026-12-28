@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut, Tv } from 'lucide-react';
 import { verifyPin } from '../utils/backup';
 import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
@@ -43,10 +43,15 @@ export function ProfileRoomModal({
   const [newProfileColor, setNewProfileColor] = useState('#34D399');
   const [newProfilePin, setNewProfilePin] = useState('');
   const [renameDraft, setRenameDraft] = useState(activeProfile.name);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [pinChallengeProfile, setPinChallengeProfile] = useState<Profile | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setRenameDraft(activeProfile.name);
+  }, [activeProfile.id, activeProfile.name]);
 
   useRemoteFocusTrap({
     containerRef: modalRef,
@@ -171,14 +176,36 @@ export function ProfileRoomModal({
                   </div>
                 </button>
                 {roomProfiles.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteProfile(p.id)}
-                    aria-label={`Delete profile ${p.name}`}
-                    className="w-8 h-8 rounded-md bg-[#0A0F1A] border border-[#1F2D45] text-slate-400 hover:text-rose-300 flex items-center justify-center shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                  confirmDeleteId === p.id ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteProfile(p.id);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="min-h-[32px] px-2 rounded-md bg-rose-500/20 border border-rose-400 text-rose-200 text-[11px] font-semibold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[32px] px-2 rounded-md bg-[#0A0F1A] border border-[#1F2D45] text-slate-300 text-[11px] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(p.id)}
+                      aria-label={`Delete profile ${p.name}`}
+                      className="w-8 h-8 rounded-md bg-[#0A0F1A] border border-[#1F2D45] text-slate-400 hover:text-rose-300 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )
                 )}
               </div>
             ))}
@@ -210,10 +237,11 @@ export function ProfileRoomModal({
               type="password"
               inputMode="numeric"
               maxLength={4}
+              aria-label="Optional 4-digit PIN for new profile"
               value={newProfilePin}
               onChange={(e) => setNewProfilePin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="PIN"
-              className="w-20 min-h-[46px] px-2.5 rounded-lg bg-[#111827] border border-[#1F2D45] text-sm font-mono text-slate-100 text-center"
+              placeholder="PIN (opt)"
+              className="w-24 min-h-[46px] px-2.5 rounded-lg bg-[#111827] border border-[#1F2D45] text-xs font-mono text-slate-100 text-center"
             />
             <div className="flex gap-1.5">
               {COLORS.slice(0, 4).map((c) => (

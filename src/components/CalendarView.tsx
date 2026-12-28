@@ -69,10 +69,13 @@ export function CalendarView({ entries, loading, itemStates, onOpenItem }: Calen
       )}
 
       {loading ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div key={idx} className="h-24 rounded-xl bg-[#111827] border border-[#1F2D45] animate-pulse" />
-          ))}
+        <div className="space-y-3">
+          <p className="text-xs text-slate-400">Loading live TV &amp; anime schedule…</p>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="h-24 rounded-xl bg-[#111827] border border-[#1F2D45] animate-pulse" />
+            ))}
+          </div>
         </div>
       ) : entries.length === 0 ? (
         <div className="p-10 rounded-2xl bg-[#111827] border border-[#1F2D45] text-center space-y-2">

@@ -166,21 +166,45 @@ async function discoverTmdb(type: string): Promise<MediaItem[]> {
         merged.push(item);
       }
     }
-    return merged.slice(0, 60);
+    return merged.slice(0, 110);
   }
-  const pathUrl =
+  const paths =
     type === 'movie'
-      ? `/trending/movie/week`
+      ? [
+          '/trending/movie/week',
+          '/movie/top_rated',
+        ]
       : type === 'tv'
-      ? `/trending/tv/week`
-      : `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc`;
-  const sep = pathUrl.includes('?') ? '&' : '?';
-  const data = await fetchJson<TmdbListResult>(`https://api.themoviedb.org/3${pathUrl}${sep}api_key=${encodeURIComponent(TMDB_KEY)}`);
-  if (!data?.results) return [];
-  return data.results
-    .filter((r) => r.media_type !== 'person')
-    .slice(0, 20)
-    .map((r) => mapTmdbItem(r, type === 'tv' || type === 'anime' ? 'tv' : 'movie'));
+      ? [
+          '/trending/tv/week',
+          '/tv/top_rated',
+        ]
+      : [
+          '/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
+          '/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=250',
+        ];
+  const pages = await Promise.all(
+    paths.map((pathUrl) => {
+      const sep = pathUrl.includes('?') ? '&' : '?';
+      return fetchJson<TmdbListResult>(
+        `https://api.themoviedb.org/3${pathUrl}${sep}api_key=${encodeURIComponent(TMDB_KEY)}`
+      );
+    })
+  );
+  const seen = new Set<string>();
+  const out: MediaItem[] = [];
+  const fallback: 'tv' | 'movie' = type === 'tv' || type === 'anime' ? 'tv' : 'movie';
+  for (const data of pages) {
+    if (!data?.results) continue;
+    for (const r of data.results) {
+      if (r.media_type === 'person') continue;
+      const mapped = mapTmdbItem(r, fallback);
+      if (seen.has(mapped.id)) continue;
+      seen.add(mapped.id);
+      out.push(mapped);
+    }
+  }
+  return out.slice(0, 40);
 }
 
 // ---------------------------------------------------------------------------
@@ -863,8 +887,8 @@ app.get('/api/catalog/schedule', async (_req: Request, res: Response) => {
         airtime?: string;
         show: TvMazeShow;
       }>
-    >(`https://api.tvmaze.com/schedule?country=US&date=${today}`),
-    fetchJson<{ data?: JikanAnime[] }>('https://api.jikan.moe/v4/schedules?limit=12'),
+    >(`https://api.tvmaze.com/schedule?country=US&date=${today}`, 2500),
+    fetchJson<{ data?: JikanAnime[] }>('https://api.jikan.moe/v4/schedules?limit=12', 2500),
   ]);
 
   const entries: ScheduleEntry[] = [];
@@ -901,8 +925,714 @@ app.get('/api/catalog/schedule', async (_req: Request, res: Response) => {
     }
   }
 
-  setCached(cacheKey, entries);
+  if (entries.length > 0) {
+    setCached(cacheKey, entries);
+  }
   return res.json({ entries });
+});
+
+// ---------------------------------------------------------------------------
+// Curated Community Lists & External List Importer (IMDb / Letterboxd / Trakt / TMDB / CSV)
+// ---------------------------------------------------------------------------
+
+interface CuratedListPath {
+  path: string;
+  type: 'movie' | 'tv';
+}
+
+interface CuratedListDef {
+  id: string;
+  name: string;
+  sourceLabel: string;
+  category: 'All-Time' | 'Movies' | 'Series & Anime' | 'Mood & Genre';
+  description: string;
+  tmdbPaths: CuratedListPath[];
+  fallbackType: 'movie' | 'tv' | 'anime';
+}
+
+const CURATED_LIST_DEFS: CuratedListDef[] = [
+  {
+    id: 'imdb-top-movies',
+    name: 'Top Rated Movies',
+    sourceLabel: 'Global Consensus',
+    category: 'All-Time',
+    description: 'Highest-rated movies with 2,500+ audience votes',
+    tmdbPaths: [
+      { path: '/movie/top_rated?page=1', type: 'movie' },
+      { path: '/movie/top_rated?page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'imdb-top-tv',
+    name: 'Top Rated TV Series',
+    sourceLabel: 'Global TV Charts',
+    category: 'All-Time',
+    description: 'All-time acclaimed scripted series with 1,200+ votes',
+    tmdbPaths: [
+      { path: '/discover/tv?sort_by=vote_average.desc&vote_count.gte=1200&without_genres=16&page=1', type: 'tv' },
+      { path: '/discover/tv?sort_by=vote_average.desc&vote_count.gte=1200&without_genres=16&page=2', type: 'tv' },
+    ],
+    fallbackType: 'tv',
+  },
+  {
+    id: 'trending-week',
+    name: 'Trending This Week',
+    sourceLabel: 'Live Buzz',
+    category: 'All-Time',
+    description: 'What people are watching across movies and TV right now',
+    tmdbPaths: [
+      { path: '/trending/movie/week?page=1', type: 'movie' },
+      { path: '/trending/tv/week?page=1', type: 'tv' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'top-anime',
+    name: 'Top Rated Anime',
+    sourceLabel: 'Anime Rankings',
+    category: 'Series & Anime',
+    description: 'Highest-rated Japanese anime series loved worldwide',
+    tmdbPaths: [
+      { path: '/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=500&page=1', type: 'tv' },
+      { path: '/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=500&page=2', type: 'tv' },
+    ],
+    fallbackType: 'anime',
+  },
+  {
+    id: 'modern-masterpieces',
+    name: 'Modern Classics (2015+)',
+    sourceLabel: 'Audience Favorites',
+    category: 'Movies',
+    description: 'Standout acclaimed films released since 2015',
+    tmdbPaths: [
+      { path: '/discover/movie?primary_release_date.gte=2015-01-01&vote_count.gte=3000&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?primary_release_date.gte=2015-01-01&vote_count.gte=3000&sort_by=vote_average.desc&page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'award-dramas',
+    name: 'Prestige Dramas',
+    sourceLabel: 'Critics Picks',
+    category: 'Movies',
+    description: 'Deeply compelling, critically acclaimed dramatic films',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=18&without_genres=16,35&vote_count.gte=2500&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?with_genres=18&without_genres=16,35&vote_count.gte=2500&sort_by=vote_average.desc&page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'action-spectacle',
+    name: 'High-Octane Action',
+    sourceLabel: 'Crowd Pleasers',
+    category: 'Movies',
+    description: 'Explosive, fast-paced blockbusters and stunt classics',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=28&vote_count.gte=3000&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?with_genres=28&vote_count.gte=3000&sort_by=vote_average.desc&page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'family-animation',
+    name: 'Animated Gems & Family',
+    sourceLabel: 'All Ages',
+    category: 'Series & Anime',
+    description: 'Beloved animated movies and heartwarming family watches',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=16,10751&vote_count.gte=1500&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?with_genres=16,10751&vote_count.gte=1500&sort_by=vote_average.desc&page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'mind-bending-scifi',
+    name: 'Mind-Bending Sci-Fi',
+    sourceLabel: 'Genre Hall of Fame',
+    category: 'Mood & Genre',
+    description: 'Top sci-fi & mystery movies and series with big twists',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=878&vote_count.gte=2000&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/tv?with_genres=10765,9648&vote_count.gte=500&sort_by=vote_average.desc&page=1', type: 'tv' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'crime-thrillers',
+    name: 'Crime & Noir Thrillers',
+    sourceLabel: 'Genre Hall of Fame',
+    category: 'Mood & Genre',
+    description: 'Sharp mysteries, heists, and gripping crime dramas',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=80,53&vote_count.gte=2000&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/tv?with_genres=80,9648&vote_count.gte=800&sort_by=vote_average.desc&page=1', type: 'tv' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'comfort-feel-good',
+    name: 'Beloved Feel-Good',
+    sourceLabel: 'Crowd Pleasers',
+    category: 'Mood & Genre',
+    description: 'Warm, funny, rewatchable comedy & uplifting hits',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=35&without_genres=27&vote_count.gte=2000&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?with_genres=10751&without_genres=27&vote_count.gte=2000&sort_by=vote_average.desc&page=1', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+  {
+    id: 'horror-cult',
+    name: 'Acclaimed Horror',
+    sourceLabel: 'Dark & Twisted',
+    category: 'Mood & Genre',
+    description: 'Highest-rated psychological, supernatural, and cult horror',
+    tmdbPaths: [
+      { path: '/discover/movie?with_genres=27&vote_count.gte=1500&sort_by=vote_average.desc&page=1', type: 'movie' },
+      { path: '/discover/movie?with_genres=27&vote_count.gte=1500&sort_by=vote_average.desc&page=2', type: 'movie' },
+    ],
+    fallbackType: 'movie',
+  },
+];
+
+const ALLOWED_LIST_HOSTS = new Set([
+  'imdb.com',
+  'www.imdb.com',
+  'm.imdb.com',
+  'letterboxd.com',
+  'www.letterboxd.com',
+  'trakt.tv',
+  'www.trakt.tv',
+  'themoviedb.org',
+  'www.themoviedb.org',
+]);
+
+function detectListSource(hostname: string): 'imdb' | 'letterboxd' | 'trakt' | 'tmdb' | 'text' {
+  const h = hostname.toLowerCase();
+  if (h.includes('imdb.com')) return 'imdb';
+  if (h.includes('letterboxd.com')) return 'letterboxd';
+  if (h.includes('trakt.tv')) return 'trakt';
+  if (h.includes('themoviedb.org')) return 'tmdb';
+  return 'text';
+}
+
+function isAllowedListUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'https:') return null;
+    if (!ALLOWED_LIST_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAllowlistedHtml(startUrl: URL): Promise<{ ok: boolean; status: number; text: string }> {
+  let current = startUrl;
+  for (let hop = 0; hop < 3; hop++) {
+    try {
+      const res = await fetch(current.toString(), {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5500),
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml,text/csv,application/json',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) return { ok: false, status: res.status, text: '' };
+        const nextUrl = isAllowedListUrl(new URL(loc, current).toString());
+        if (!nextUrl) return { ok: false, status: 403, text: '' };
+        current = nextUrl;
+        continue;
+      }
+      const rawText = await res.text();
+      return { ok: res.ok, status: res.status, text: rawText.slice(0, 750_000) };
+    } catch {
+      return { ok: false, status: 0, text: '' };
+    }
+  }
+  return { ok: false, status: 310, text: '' };
+}
+
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function extractEntriesFromText(rawText: string): {
+  imdbIds: string[];
+  titles: Array<{ title: string; year?: number }>;
+  isCsv: boolean;
+  totalFound: number;
+} {
+  const cleaned = rawText.replace(/^\uFEFF/, '');
+  const lines = cleaned
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const imdbIdSet = new Set<string>();
+  const titles: Array<{ title: string; year?: number }> = [];
+  const seenTitles = new Set<string>();
+
+  if (lines.length === 0) return { imdbIds: [], titles: [], isCsv: false, totalFound: 0 };
+
+  // Detect IMDb / Letterboxd CSV export headers (after stripping UTF-8 BOM)
+  const headerCols = parseCsvLine(lines[0]).map((c) => c.replace(/^\uFEFF/, '').trim().toLowerCase());
+  const constIdx = headerCols.indexOf('const');
+  const titleIdx = headerCols.indexOf('title') !== -1 ? headerCols.indexOf('title') : headerCols.indexOf('name');
+  const yearIdx = headerCols.indexOf('year');
+  const looksCsv = titleIdx !== -1 || constIdx !== -1;
+
+  if (looksCsv && lines.length > 1) {
+    for (const line of lines.slice(1, 250)) {
+      const cols = parseCsvLine(line);
+      if (constIdx !== -1) {
+        const cid = (cols[constIdx] || '').trim();
+        if (/^tt\d{6,9}$/.test(cid)) {
+          imdbIdSet.add(cid);
+          continue;
+        }
+      }
+      if (titleIdx !== -1) {
+        const t = (cols[titleIdx] || '').trim();
+        if (!t || t.length < 2) continue;
+        const yr = yearIdx !== -1 ? Number(cols[yearIdx]) : undefined;
+        const key = `${t.toLowerCase()}|${yr || ''}`;
+        if (!seenTitles.has(key)) {
+          seenTitles.add(key);
+          titles.push({ title: t, year: yr && yr >= 1900 && yr <= 2100 ? yr : undefined });
+        }
+      }
+    }
+    return {
+      imdbIds: Array.from(imdbIdSet),
+      titles,
+      isCsv: true,
+      totalFound: imdbIdSet.size + titles.length,
+    };
+  }
+
+  // Otherwise parse IMDb tt-IDs and/or plain title lines
+  for (const m of cleaned.matchAll(/\b(tt\d{6,9})\b/g)) {
+    imdbIdSet.add(m[1]);
+  }
+  for (const line of lines.slice(0, 150)) {
+    if (line.startsWith('http://') || line.startsWith('https://')) continue;
+    const stripped = line
+      .replace(/^\d+[\).\s-]+/, '')
+      .replace(/\btt\d{6,9}\b/g, '')
+      .trim();
+    if (stripped.length < 2) continue;
+    const ym = stripped.match(/^(.*?)\s*\((\d{4})\)\s*$/);
+    const title = (ym ? ym[1] : stripped).trim();
+    const year = ym ? Number(ym[2]) : undefined;
+    if (title.length < 2 || title.length > 120) continue;
+    const key = `${title.toLowerCase()}|${year || ''}`;
+    if (!seenTitles.has(key)) {
+      seenTitles.add(key);
+      titles.push({ title, year });
+    }
+  }
+  return {
+    imdbIds: Array.from(imdbIdSet),
+    titles,
+    isCsv: false,
+    totalFound: imdbIdSet.size + titles.length,
+  };
+}
+
+function extractEntriesFromHtml(html: string): {
+  pageTitle: string;
+  imdbIds: string[];
+  titles: Array<{ title: string; year?: number }>;
+  totalFound: number;
+} {
+  const titleMatch = html.match(/<title[^>]*>([^<]{2,120})<\/title>/i);
+  const pageTitle = titleMatch
+    ? stripHtml(titleMatch[1])
+        .replace(/\s*[-|–]\s*(IMDb|Letterboxd|Trakt|The Movie Database).*$/i, '')
+        .trim()
+    : '';
+
+  const imdbIdSet = new Set<string>();
+  const titles: Array<{ title: string; year?: number }> = [];
+  const seenTitles = new Set<string>();
+
+  // 1. Prefer structured JSON-LD ItemList (used by IMDb lists & charts)
+  for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try {
+      const parsed = JSON.parse(m[1]);
+      const candidates = Array.isArray(parsed) ? parsed : [parsed];
+      for (const obj of candidates) {
+        const list = obj?.itemListElement;
+        if (!Array.isArray(list)) continue;
+        for (const el of list) {
+          const item = el?.item || el;
+          const urlStr = String(item?.url || '');
+          const tt = urlStr.match(/(tt\d{6,9})/);
+          if (tt) imdbIdSet.add(tt[1]);
+          const name = typeof item?.name === 'string' ? item.name.trim() : '';
+          if (name && name.length >= 2) {
+            const key = name.toLowerCase();
+            if (!seenTitles.has(key)) {
+              seenTitles.add(key);
+              titles.push({ title: name });
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  // 2. Only fall back to HTML regex extraction if JSON-LD returned nothing (avoids header/footer promo links)
+  if (imdbIdSet.size === 0 && titles.length === 0) {
+    for (const m of html.matchAll(/\/title\/(tt\d{6,9})/g)) {
+      imdbIdSet.add(m[1]);
+    }
+    for (const m of html.matchAll(/data-item-name="([^"]{2,100})"/g)) {
+      const clean = stripHtml(m[1]);
+      const ym = clean.match(/^(.*?)\s*\((\d{4})\)$/);
+      const title = (ym ? ym[1] : clean).trim();
+      const year = ym ? Number(ym[2]) : undefined;
+      const key = title.toLowerCase();
+      if (title.length >= 2 && !seenTitles.has(key)) {
+        seenTitles.add(key);
+        titles.push({ title, year });
+      }
+    }
+  }
+
+  return {
+    pageTitle,
+    imdbIds: Array.from(imdbIdSet),
+    titles,
+    totalFound: imdbIdSet.size + titles.length,
+  };
+}
+
+async function resolveImdbIdToMedia(imdbId: string): Promise<MediaItem | null> {
+  if (!TMDB_KEY) return null;
+  const data = await fetchJson<{
+    movie_results?: Array<{
+      id: number; title?: string; overview?: string; poster_path?: string;
+      backdrop_path?: string; release_date?: string; vote_average?: number;
+      popularity?: number; genre_ids?: number[]; original_language?: string;
+    }>;
+    tv_results?: Array<{
+      id: number; name?: string; overview?: string; poster_path?: string;
+      backdrop_path?: string; first_air_date?: string; vote_average?: number;
+      popularity?: number; genre_ids?: number[]; original_language?: string;
+    }>;
+  }>(
+    `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?external_source=imdb_id&api_key=${encodeURIComponent(TMDB_KEY)}`,
+    4500
+  );
+  if (data?.movie_results?.[0]) {
+    return { ...mapTmdbItem(data.movie_results[0], 'movie'), imdbId };
+  }
+  if (data?.tv_results?.[0]) {
+    return { ...mapTmdbItem(data.tv_results[0], 'tv'), imdbId };
+  }
+  return null;
+}
+
+async function resolveTitleToMedia(title: string, year?: number): Promise<MediaItem | null> {
+  if (TMDB_KEY) {
+    const data = await fetchJson<TmdbListResult>(
+      `https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(title)}&include_adult=false&api_key=${encodeURIComponent(TMDB_KEY)}`,
+      4500
+    );
+    const candidates = (data?.results || []).filter(
+      (r) => r.media_type === 'movie' || r.media_type === 'tv'
+    );
+    if (candidates.length > 0) {
+      const match =
+        (year &&
+          candidates.find((c) => {
+            const d = c.release_date || c.first_air_date || '';
+            return Number(d.slice(0, 4)) === year;
+          })) ||
+        candidates[0];
+      return mapTmdbItem(match, match.media_type === 'tv' ? 'tv' : 'movie');
+    }
+  }
+  const pub = await discoverItunesMovies(title);
+  return pub[0] || null;
+}
+
+app.get('/api/catalog/curated-lists', (_req: Request, res: Response) => {
+  res.json({
+    lists: CURATED_LIST_DEFS.map((d) => {
+      const cached = getCached<MediaItem[]>(`curated:${d.id}`);
+      return {
+        id: d.id,
+        name: d.name,
+        sourceLabel: d.sourceLabel,
+        category: d.category,
+        description: d.description,
+        count: cached?.length || (TMDB_KEY ? 32 : 24),
+      };
+    }),
+    tmdbConfigured: Boolean(TMDB_KEY),
+  });
+});
+
+app.get('/api/catalog/curated-lists/:id', async (req: Request, res: Response) => {
+  const def = CURATED_LIST_DEFS.find((d) => d.id === req.params.id);
+  if (!def) return res.status(404).json({ error: 'Unknown curated list' });
+
+  const requestedLimit = Math.min(40, Math.max(12, Number(req.query.limit) || 32));
+  const cacheKey = `curated:${def.id}`;
+  const cached = getCached<MediaItem[]>(cacheKey);
+  if (cached && cached.length >= Math.min(24, requestedLimit)) {
+    return res.json({
+      list: {
+        id: def.id,
+        name: def.name,
+        sourceLabel: def.sourceLabel,
+        category: def.category,
+        description: def.description,
+        count: Math.min(requestedLimit, cached.length),
+      },
+      items: cached.slice(0, requestedLimit),
+    });
+  }
+
+  const out: MediaItem[] = [];
+  const seen = new Set<string>();
+
+  if (TMDB_KEY) {
+    const pages = await Promise.all(
+      def.tmdbPaths.map(async (entry) => {
+        const sep = entry.path.includes('?') ? '&' : '?';
+        const data = await fetchJson<TmdbListResult>(
+          `https://api.themoviedb.org/3${entry.path}${sep}api_key=${encodeURIComponent(TMDB_KEY)}`
+        );
+        return { type: entry.type, results: data?.results || [] };
+      })
+    );
+
+    // Interleave mixed-type lists so movies and TV shows appear evenly
+    const maxLen = Math.max(0, ...pages.map((p) => p.results.length));
+    for (let idx = 0; idx < maxLen; idx++) {
+      for (const page of pages) {
+        const r = page.results[idx];
+        if (!r || r.media_type === 'person') continue;
+        const explicitType: 'movie' | 'tv' =
+          r.media_type === 'tv' ? 'tv' : r.media_type === 'movie' ? 'movie' : page.type;
+        const mapped = mapTmdbItem(r, explicitType);
+        if (!mapped.posterUrl || seen.has(mapped.id)) continue;
+        seen.add(mapped.id);
+        out.push(mapped);
+        if (out.length >= 40) break;
+      }
+      if (out.length >= 40) break;
+    }
+  } else {
+    if (def.fallbackType === 'anime') {
+      const anime = await discoverJikan();
+      out.push(...anime.slice(0, 24));
+    } else if (def.fallbackType === 'tv') {
+      const { tv } = await discoverTvMaze();
+      out.push(...tv.slice(0, 24));
+    } else {
+      const movies = await discoverItunesTopMovies();
+      out.push(...movies.slice(0, 24));
+    }
+  }
+
+  if (out.length > 0) setCached(cacheKey, out);
+  return res.json({
+    list: {
+      id: def.id,
+      name: def.name,
+      sourceLabel: def.sourceLabel,
+      category: def.category,
+      description: def.description,
+      count: Math.min(requestedLimit, out.length),
+    },
+    items: out.slice(0, requestedLimit),
+  });
+});
+
+app.post('/api/catalog/import-list', async (req: Request, res: Response) => {
+  const urlStr = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+  const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : '';
+  const requestedName = typeof req.body?.listName === 'string' ? req.body.listName.trim().slice(0, 80) : '';
+
+  if (!urlStr && !rawText) {
+    return res.status(400).json({ error: 'Provide a public list URL, CSV file, or pasted titles.' });
+  }
+
+  const MAX_IMPORT_ITEMS = 40;
+  let source: 'imdb' | 'letterboxd' | 'trakt' | 'tmdb' | 'csv' | 'text' = 'text';
+  let listName = requestedName || 'Imported List';
+  let warning: string | undefined;
+  let imdbIds: string[] = [];
+  let titleQueries: Array<{ title: string; year?: number }> = [];
+  let directItems: MediaItem[] = [];
+  let totalFound = 0;
+
+  if (urlStr) {
+    const parsedUrl = isAllowedListUrl(urlStr);
+    if (!parsedUrl) {
+      return res.status(400).json({
+        error: 'Only public HTTPS links from IMDb, Letterboxd, Trakt, or TMDB are supported.',
+      });
+    }
+    source = detectListSource(parsedUrl.hostname);
+
+    // Direct TMDB list & collection API (fast & reliable)
+    if (source === 'tmdb' && TMDB_KEY) {
+      const listMatch = parsedUrl.pathname.match(/\/list\/(\d+)/);
+      const colMatch = parsedUrl.pathname.match(/\/collection\/(\d+)/);
+      if (listMatch) {
+        const tmdbList = await fetchJson<{ name?: string; items?: TmdbListResult['results'] }>(
+          `https://api.themoviedb.org/3/list/${encodeURIComponent(listMatch[1])}?api_key=${encodeURIComponent(TMDB_KEY)}`
+        );
+        if (tmdbList?.items && tmdbList.items.length > 0) {
+          listName = requestedName || tmdbList.name || 'TMDB List';
+          totalFound = tmdbList.items.length;
+          const seen = new Set<string>();
+          for (const r of tmdbList.items.slice(0, MAX_IMPORT_ITEMS)) {
+            if (r.media_type === 'person') continue;
+            const mapped = mapTmdbItem(r, r.media_type === 'tv' ? 'tv' : 'movie');
+            if (!seen.has(mapped.id)) {
+              seen.add(mapped.id);
+              directItems.push(mapped);
+            }
+          }
+        } else {
+          warning = 'Could not read that TMDB list (it may be private or empty). Try pasting titles or uploading a CSV.';
+        }
+      } else if (colMatch) {
+        const tmdbCol = await fetchJson<{ name?: string; parts?: TmdbListResult['results'] }>(
+          `https://api.themoviedb.org/3/collection/${encodeURIComponent(colMatch[1])}?api_key=${encodeURIComponent(TMDB_KEY)}`
+        );
+        if (tmdbCol?.parts && tmdbCol.parts.length > 0) {
+          listName = requestedName || tmdbCol.name || 'TMDB Collection';
+          totalFound = tmdbCol.parts.length;
+          const seen = new Set<string>();
+          for (const r of tmdbCol.parts.slice(0, MAX_IMPORT_ITEMS)) {
+            const mapped = mapTmdbItem(r, 'movie');
+            if (!seen.has(mapped.id)) {
+              seen.add(mapped.id);
+              directItems.push(mapped);
+            }
+          }
+        } else {
+          warning = 'Could not read that TMDB collection.';
+        }
+      }
+    }
+
+    if (directItems.length === 0 && !warning) {
+      const fetched = await fetchAllowlistedHtml(parsedUrl);
+      if (!fetched.ok || !fetched.text) {
+        return res.json({
+          name: listName,
+          source,
+          sourceUrl: parsedUrl.toString(),
+          items: [],
+          unresolvedCount: 0,
+          warning: `${source.toUpperCase()} blocked automated access (status ${fetched.status || 'timeout'}). Export the list as CSV or paste titles/IMDb IDs in the "Paste / CSV" tab for instant import.`,
+        });
+      }
+      const extracted = extractEntriesFromHtml(fetched.text);
+      totalFound = extracted.totalFound;
+      imdbIds = extracted.imdbIds.slice(0, MAX_IMPORT_ITEMS);
+      titleQueries = extracted.titles.slice(0, MAX_IMPORT_ITEMS);
+      if (!requestedName && extracted.pageTitle) listName = extracted.pageTitle.slice(0, 80);
+      if (imdbIds.length === 0 && titleQueries.length === 0) {
+        warning = `${source.toUpperCase()} returned a challenge or JavaScript-only page. Export it as CSV or paste titles/IMDb IDs in the "Paste / CSV" tab instead.`;
+      }
+    }
+  } else {
+    const extracted = extractEntriesFromText(rawText);
+    source = extracted.isCsv ? 'csv' : 'text';
+    totalFound = extracted.totalFound;
+    imdbIds = extracted.imdbIds.slice(0, MAX_IMPORT_ITEMS);
+    titleQueries = extracted.titles.slice(0, MAX_IMPORT_ITEMS);
+    if (imdbIds.length === 0 && titleQueries.length === 0) {
+      return res.status(400).json({ error: 'No movie/TV titles or IMDb IDs (tt...) found in that text.' });
+    }
+  }
+
+  const resolved: MediaItem[] = [...directItems];
+  const seenIds = new Set<string>(resolved.map((i) => i.id));
+  let unresolvedCount = 0;
+
+  if (directItems.length === 0) {
+    // Resolve IMDb IDs first (exact match), then title queries (capped at MAX_IMPORT_ITEMS total)
+    const tasks: Array<() => Promise<MediaItem | null>> = [];
+    for (const id of imdbIds) tasks.push(() => resolveImdbIdToMedia(id));
+    if (imdbIds.length < MAX_IMPORT_ITEMS) {
+      for (const q of titleQueries.slice(0, MAX_IMPORT_ITEMS - imdbIds.length)) {
+        tasks.push(() => resolveTitleToMedia(q.title, q.year));
+      }
+    }
+
+    const BATCH = 6;
+    for (let i = 0; i < tasks.length; i += BATCH) {
+      const slice = tasks.slice(i, i + BATCH);
+      const batchRes = await Promise.all(slice.map((fn) => fn().catch(() => null)));
+      for (const item of batchRes) {
+        if (!item) {
+          unresolvedCount += 1;
+          continue;
+        }
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        resolved.push(item);
+      }
+    }
+  }
+
+  if (!warning && totalFound > MAX_IMPORT_ITEMS) {
+    warning = `Imported the first ${resolved.length} titles (list had ${totalFound} entries; capped at ${MAX_IMPORT_ITEMS} per import for fast loading).`;
+  }
+
+  return res.json({
+    name: listName,
+    source,
+    sourceUrl: urlStr || undefined,
+    items: resolved,
+    unresolvedCount,
+    warning:
+      warning ||
+      (resolved.length === 0
+        ? 'No matching titles were found. Try exporting as CSV or pasting one title per line.'
+        : undefined),
+  });
 });
 
 async function startServer() {

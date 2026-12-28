@@ -93,6 +93,22 @@ export function TitleDetailModal({
   }, [item.id, state?.notes]);
 
   useEffect(() => {
+    if (otherProfiles.length > 0 && !otherProfiles.some((p) => p.id === copyTargetId)) {
+      setCopyTargetId(otherProfiles[0].id);
+    }
+  }, [otherProfiles, copyTargetId]);
+
+  const safeTrailerUrl = useMemo(() => {
+    if (!item.trailerUrl) return undefined;
+    try {
+      const parsed = new URL(item.trailerUrl);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [item.trailerUrl]);
+
+  useEffect(() => {
     const t = window.setTimeout(() => {
       watchBtnRef.current?.focus({ preventScroll: true });
     }, 60);
@@ -279,9 +295,9 @@ export function TitleDetailModal({
                   type="button"
                   data-tv-primary="true"
                   onClick={() => onPlay(item, state?.lastSeason || 1, state?.lastEpisode || 1)}
-                  className="min-h-[54px] px-8 py-3.5 rounded-xl bg-cyan-400 text-slate-950 font-bold text-base hover:bg-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.28)] flex items-center gap-2.5 cursor-pointer transition-transform focus:outline-none focus:ring-[3px] focus:ring-white focus:ring-offset-2 focus:ring-offset-[#0D1322] focus:scale-[1.04]"
+                  className="min-h-[48px] px-6 py-2.5 rounded-xl bg-cyan-400 text-slate-950 font-bold text-sm hover:bg-cyan-300 shadow-[0_0_24px_rgba(34,211,238,0.22)] flex items-center gap-2 cursor-pointer transition-transform focus:outline-none focus-visible:ring-[3px] focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1322] focus-visible:scale-[1.03]"
                 >
-                  <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                   {state?.status === 'watching' && item.type !== 'movie'
                     ? `Watch S${state.lastSeason || 1} E${state.lastEpisode || 1}`
                     : 'Watch now'}
@@ -290,20 +306,20 @@ export function TitleDetailModal({
                 <button
                   type="button"
                   onClick={() => handleSetStatus(status === 'watchlist' ? 'watching' : 'watchlist')}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
+                  className={`min-h-[46px] px-4 py-2 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1322] ${
                     status === 'watchlist' || status === 'watching'
                       ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-slate-500'
                   }`}
                 >
                   <Bookmark className="w-4 h-4" aria-hidden="true" />
-                  {status === 'watchlist' ? 'In Watchlist' : status === 'watching' ? 'Watching' : 'Add to Watchlist'}
+                  {status === 'watchlist' ? 'In Watchlist' : status === 'watching' ? 'Watching' : 'Watchlist'}
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleSetStatus('completed')}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
+                  className={`min-h-[46px] px-4 py-2 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer focus:outline-none focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1322] ${
                     status === 'completed'
                       ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-slate-500'
@@ -317,7 +333,7 @@ export function TitleDetailModal({
                   type="button"
                   onClick={() => onUpsertState(item, { loved: !state?.loved, status: status || 'completed' })}
                   aria-label={state?.loved ? 'Remove from loved' : 'Mark as loved'}
-                  className={`min-h-[48px] px-4 py-2.5 rounded-xl border flex items-center gap-1.5 text-sm cursor-pointer focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322] ${
+                  className={`min-h-[46px] px-4 py-2 rounded-xl border flex items-center gap-1.5 text-sm cursor-pointer focus:outline-none focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1322] ${
                     state?.loved
                       ? 'bg-rose-500/15 border-rose-400 text-rose-200'
                       : 'bg-[#111827] border-[#1F2D45] text-slate-300 hover:border-slate-500'
@@ -327,12 +343,12 @@ export function TitleDetailModal({
                   Love
                 </button>
 
-                {item.trailerUrl && (
+                {safeTrailerUrl && (
                   <a
-                    href={item.trailerUrl}
+                    href={safeTrailerUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#111827] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-cyan-400/70 flex items-center gap-1.5 focus:outline-none focus:ring-[3px] focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-[#0D1322]"
+                    className="min-h-[46px] px-4 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] text-slate-200 text-sm font-medium hover:border-cyan-400/70 flex items-center gap-1.5 focus:outline-none focus-visible:ring-[3px] focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D1322]"
                   >
                     <ExternalLink className="w-4 h-4" aria-hidden="true" />
                     Trailer
@@ -503,7 +519,8 @@ export function TitleDetailModal({
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {otherProfiles.length > 0 && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-400">Recommend to:</span>
                     <select
                       aria-label="Choose profile to copy to"
                       value={copyTargetId}
@@ -517,10 +534,10 @@ export function TitleDetailModal({
                     <button
                       type="button"
                       onClick={() => copyTargetId && onCopyToProfile(copyTargetId, item)}
-                      className="min-h-[38px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs text-slate-200 flex items-center gap-1.5"
+                      className="min-h-[38px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                      Copy
+                      Send
                     </button>
                   </div>
                 )}

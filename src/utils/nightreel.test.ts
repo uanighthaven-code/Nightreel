@@ -14,6 +14,7 @@ import {
 import {
   buildDoubleFeaturePairings,
   buildRecommendations,
+  computeTasteProfile,
   filterTonightPickCandidates,
   findSimilarVibeTitles,
   franchiseKey,
@@ -39,7 +40,7 @@ import {
   verifyPin,
 } from './backup';
 import { buildTvRows, stepTvFocus } from './tvMode';
-import type { MediaItem, ProfileItemState } from '../types';
+import type { ImportedList, MediaItem, ProfileItemState } from '../types';
 
 const sampleCatalog: MediaItem[] = [
   {
@@ -451,4 +452,39 @@ test('tvPlayer: restricts to verified sandbox sources with smart IMDb and fallba
   assert.equal(getNextSandboxSourceId('vidprime', DEFAULT_SOURCE_SETTINGS), 'cinesrc');
   assert.equal(getNextSandboxSourceId('cinesrc', DEFAULT_SOURCE_SETTINGS), 'vidsrc-pm');
   assert.equal(getNextSandboxSourceId('vidsrc-pm', DEFAULT_SOURCE_SETTINGS), 'vidprime');
+});
+
+test('lists: multi-list overlap boost, taste profile signals, and backup preservation', () => {
+  const listA: ImportedList = {
+    id: 'imp-1',
+    name: 'Top Sci-Fi',
+    source: 'curated',
+    curatedId: 'mind-bending-scifi',
+    itemIds: ['tmdb-movie-1', 'tmdb-movie-2'],
+    items: [sampleCatalog[0], sampleCatalog[1]],
+    importedAt: '2026-12-28T00:00:00Z',
+  };
+  const listB: ImportedList = {
+    id: 'imp-2',
+    name: 'Critics Picks',
+    source: 'imdb',
+    itemIds: ['tmdb-movie-2'],
+    items: [sampleCatalog[1]],
+    importedAt: '2026-12-28T00:00:00Z',
+  };
+
+  const recs = buildRecommendations(sampleCatalog, {}, null, 3, 10, [listA, listB]);
+  const overlapPick = recs.find((r) => r.item.id === 'tmdb-movie-2');
+  assert.ok(overlapPick);
+  assert.match(overlapPick.reason, /In 2 of your lists/i);
+
+  const taste = computeTasteProfile({}, null, [listA, listB]);
+  assert.equal(taste.hasSignals, true);
+  assert.equal(taste.topGenres[0].genre, 'Sci-Fi');
+
+  const store = createEmptyStore();
+  store.importedListsByProfile = { 'prof-haroun': [listA] };
+  const parsed = validateAndParseBackup(JSON.stringify(store));
+  assert.equal(parsed.store?.importedListsByProfile?.['prof-haroun']?.length, 1);
+  assert.equal(parsed.store?.importedListsByProfile?.['prof-haroun']?.[0].name, 'Top Sci-Fi');
 });

@@ -164,6 +164,7 @@ export function loadLocalStore(): NightReelStore {
       activeProfileId: parsed.activeProfileId || parsed.profiles[0]?.id || null,
       unlockedProfileIds: [],
       watchDatesByProfile: parsed.watchDatesByProfile || {},
+      importedListsByProfile: parsed.importedListsByProfile || {},
     };
     const { store, addedRoom, addedProfiles } = ensureDefaultFamilyStore(hydrated);
     if (addedRoom || addedProfiles.length > 0) {
@@ -433,6 +434,17 @@ export async function syncCollection(col: Collection, isCreate = true): Promise<
     }
   } catch (err) {
     handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, path);
+  }
+}
+
+export async function syncDeleteCollection(roomId: string, profileId: string, collectionId: string): Promise<void> {
+  const uid = requireVerifiedUid();
+  if (!uid) return;
+  const path = `rooms/${roomId}/profiles/${profileId}/collections/${collectionId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', roomId, 'profiles', profileId, 'collections', collectionId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

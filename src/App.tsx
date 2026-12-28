@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db, googleProvider, testFirestoreConnection } from './lib/firebase';
@@ -17,6 +17,7 @@ import {
   syncCollection,
   syncCreateRoom,
   syncCustomEntry,
+  syncDeleteCollection,
   syncDeleteProfile,
   syncDeleteProfileItem,
   syncProfile,
@@ -53,6 +54,8 @@ import { TonightPickModal } from './components/TonightPickModal';
 import { CustomEntryModal } from './components/CustomEntryModal';
 import { ProfileRoomModal } from './components/ProfileRoomModal';
 import { BackupQrModal } from './components/BackupQrModal';
+import { ImportListModal } from './components/ImportListModal';
+import { ListsView } from './components/ListsView';
 import { UndoToast } from './components/UndoToast';
 import { TvModeView } from './components/TvModeView';
 import { TvSearchOverlay } from './components/TvSearchOverlay';
@@ -60,6 +63,7 @@ import { StartupPrompt } from './components/StartupPrompt';
 import type {
   Collection,
   CustomEntry,
+  ImportedList,
   MediaItem,
   NavTab,
   NightReelStore,
@@ -83,6 +87,7 @@ export default function App() {
   const [tmdbConfigured, setTmdbConfigured] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [searching, setSearching] = useState(false);
+  const searchSeqRef = useRef(0);
   const [schedule, setSchedule] = useState<ScheduleEntry[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
 
@@ -97,6 +102,8 @@ export default function App() {
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+  const [showImportListModal, setShowImportListModal] = useState(false);
+  const [browseListId, setBrowseListId] = useState<string | null>(null);
   const [showTvSearch, setShowTvSearch] = useState(false);
   const [recapSection, setRecapSection] = useState<'overview' | 'journal'>('overview');
   const [tvMode, setTvMode] = useState<boolean>(() => {
@@ -266,18 +273,24 @@ export default function App() {
       .finally(() => setLoadingSchedule(false));
   }, [activeTab, schedule.length]);
 
-  // Debounced live server search when user types in Discover search
+  // Debounced live server search when user types in Discover search (guarded against stale races)
   useEffect(() => {
     const q = filters.searchQuery.trim();
+    const seq = ++searchSeqRef.current;
     if (q.length < 2) {
       setSearchResults(null);
+      setSearching(false);
       return;
     }
     const timer = window.setTimeout(() => {
       setSearching(true);
       searchCatalog(q, filters.type)
-        .then((res) => setSearchResults(res))
-        .finally(() => setSearching(false));
+        .then((res) => {
+          if (searchSeqRef.current === seq) setSearchResults(res);
+        })
+        .finally(() => {
+          if (searchSeqRef.current === seq) setSearching(false);
+        });
     }, 320);
     return () => window.clearTimeout(timer);
   }, [filters.searchQuery, filters.type]);
@@ -312,17 +325,30 @@ export default function App() {
     return (store.customEntriesByRoom[activeRoom.id] || []).map(customEntryToMediaItem);
   }, [store.customEntriesByRoom, activeRoom]);
 
+  const activeImportedLists = useMemo(
+    () => (activeProfile ? store.importedListsByProfile?.[activeProfile.id] || [] : []),
+    [store.importedListsByProfile, activeProfile]
+  );
+
+  const importedMediaItems = useMemo(() => {
+    const out: MediaItem[] = [];
+    for (const list of activeImportedLists) {
+      for (const item of list.items || []) out.push(item);
+    }
+    return out;
+  }, [activeImportedLists]);
+
   const unifiedCatalog = useMemo(() => {
     const seen = new Set<string>();
     const out: MediaItem[] = [];
-    for (const item of [...customMediaItems, ...(searchResults || []), ...catalog]) {
+    for (const item of [...customMediaItems, ...(searchResults || []), ...importedMediaItems, ...catalog]) {
       if (!seen.has(item.id)) {
         seen.add(item.id);
         out.push(item);
       }
     }
     return out;
-  }, [customMediaItems, searchResults, catalog]);
+  }, [customMediaItems, searchResults, importedMediaItems, catalog]);
 
   const activeItemStates = useMemo(
     () => (activeProfile ? store.itemsByProfile[activeProfile.id] || {} : {}),
@@ -347,8 +373,8 @@ export default function App() {
   const allGenres = useMemo(() => collectGenres(unifiedCatalog), [unifiedCatalog]);
 
   const recommendations = useMemo(
-    () => buildRecommendations(unifiedCatalog, activeItemStates, activeProfile, recSeed, 12),
-    [unifiedCatalog, activeItemStates, activeProfile, recSeed]
+    () => buildRecommendations(unifiedCatalog, activeItemStates, activeProfile, recSeed, 24, activeImportedLists),
+    [unifiedCatalog, activeItemStates, activeProfile, recSeed, activeImportedLists]
   );
 
   const stats = useMemo(
@@ -368,6 +394,7 @@ export default function App() {
         else if (showAddCustom) setShowAddCustom(false);
         else if (showProfileModal) setShowProfileModal(false);
         else if (showBackupModal) setShowBackupModal(false);
+        else if (showImportListModal) setShowImportListModal(false);
         else if (showTvSearch) setShowTvSearch(false);
         return;
       }
@@ -390,7 +417,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playingSession, tvMode, selectedItem, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showTvSearch]);
+  }, [playingSession, tvMode, selectedItem, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showImportListModal, showTvSearch]);
 
   const anyOverlayOpen = Boolean(
     showStartupPrompt ||
@@ -400,7 +427,8 @@ export default function App() {
     showTonightPick ||
     showAddCustom ||
     showProfileModal ||
-    showBackupModal
+    showBackupModal ||
+    showImportListModal
   );
 
   const isCustomRemotePlayerOpen = Boolean(playingSession && tvMode && playerKind !== 'full');
@@ -418,6 +446,7 @@ export default function App() {
       else if (showAddCustom) setShowAddCustom(false);
       else if (showProfileModal) setShowProfileModal(false);
       else if (showBackupModal) setShowBackupModal(false);
+      else if (showImportListModal) setShowImportListModal(false);
       else if (showTvSearch) setShowTvSearch(false);
       else if (activeTab !== 'home') setActiveTab('home');
     },
@@ -599,6 +628,33 @@ export default function App() {
     });
   };
 
+  const handleToggleWatchlist = (item: MediaItem) => {
+    const existing = activeItemStates[item.id];
+    const isSaved = existing?.status === 'watchlist' || existing?.status === 'watching';
+    upsertItemState(item, {
+      status: isSaved ? 'dismissed' : 'watchlist',
+      priority: existing?.priority || 'normal',
+    });
+    notify(isSaved ? `Removed "${item.title}" from Watchlist` : `Saved "${item.title}" to Watchlist`);
+  };
+
+  const handleToggleFavoriteGenre = (genre: string) => {
+    if (!activeProfile) return;
+    const current = activeProfile.favoriteGenres || [];
+    const exists = current.includes(genre);
+    const nextGenres = exists ? current.filter((g) => g !== genre) : [...current, genre];
+    const updated: Profile = {
+      ...activeProfile,
+      favoriteGenres: nextGenres,
+      updatedAt: new Date().toISOString(),
+    };
+    setStore((prev) => ({
+      ...prev,
+      profiles: prev.profiles.map((p) => (p.id === activeProfile.id ? updated : p)),
+    }));
+    void syncProfile(updated, false).catch(() => {});
+  };
+
   const handlePlayItem = (item: MediaItem, season = 1, episode = 1) => {
     setSelectedItem(null);
     setShowTonightPick(false);
@@ -710,18 +766,149 @@ export default function App() {
       return;
     }
     const targetName = store.profiles.find((p) => p.id === targetProfileId)?.name || 'profile';
+    const copied: ProfileItemState[] = [];
     setStore((prev) => {
       const targetMap = { ...(prev.itemsByProfile[targetProfileId] || {}) };
       for (const it of srcItems) {
-        if (!targetMap[it.itemId]) targetMap[it.itemId] = { ...it };
+        if (!targetMap[it.itemId]) {
+          const cloned = { ...it };
+          targetMap[it.itemId] = cloned;
+          copied.push(cloned);
+        }
       }
       return {
         ...prev,
         itemsByProfile: { ...prev.itemsByProfile, [targetProfileId]: targetMap },
       };
     });
-    notify(`Copied ${srcItems.length} title(s) to ${targetName}`);
+    for (const cloned of copied) {
+      void syncProfileItem(activeRoom.id, targetProfileId, cloned, true).catch(() => {});
+    }
+    notify(`Copied ${copied.length} new title(s) to ${targetName}`);
   };
+
+  const handleSaveMultipleToWatchlist = useCallback(
+    (items: MediaItem[], label: string) => {
+      if (!activeProfile || !activeRoom || items.length === 0) return;
+      const pid = activeProfile.id;
+      const rid = activeRoom.id;
+      const now = new Date().toISOString();
+      const added: ProfileItemState[] = [];
+
+      setStore((prev) => {
+        const pMap = { ...(prev.itemsByProfile[pid] || {}) };
+        for (const item of items) {
+          if (pMap[item.id]) continue;
+          const created: ProfileItemState = {
+            itemId: item.id,
+            title: item.title,
+            type: item.type,
+            year: item.year,
+            runtimeMin: item.runtimeMin,
+            genres: item.genres,
+            posterUrl: item.posterUrl,
+            ratingAvg: item.rating,
+            tmdbId: item.tmdbId,
+            imdbId: item.imdbId,
+            status: 'watchlist',
+            priority: 'normal',
+            vibeTags: [],
+            loved: false,
+            notes: '',
+            episodeNotes: {},
+            watchedEpisodes: {},
+            totalEpisodes: item.totalEpisodes,
+            createdAt: now,
+            updatedAt: now,
+          };
+          pMap[item.id] = created;
+          added.push(created);
+        }
+        if (added.length === 0) return prev;
+        return {
+          ...prev,
+          itemsByProfile: { ...prev.itemsByProfile, [pid]: pMap },
+        };
+      });
+
+      // Avoid blasting Firestore if huge list; sync cleanly in background
+      for (const created of added.slice(0, 40)) {
+        void syncProfileItem(rid, pid, created, true).catch(() => {});
+      }
+      if (added.length > 0) {
+        notify(`Saved ${added.length} new title(s) from "${label}" to Watchlist`);
+      } else {
+        notify(`All titles from "${label}" are already in your library`);
+      }
+    },
+    [activeProfile, activeRoom, notify]
+  );
+
+  const handleAddImportedLists = useCallback(
+    (lists: ImportedList[], alsoSaveToWatchlist: boolean) => {
+      if (!activeProfile || lists.length === 0) return;
+      const pid = activeProfile.id;
+      setStore((prev) => {
+        const current = prev.importedListsByProfile?.[pid] || [];
+        const incomingKeys = new Set(lists.map((l) => l.curatedId || l.name));
+        const kept = current.filter((l) => !incomingKeys.has(l.curatedId || l.name));
+        const nextLists = [...lists, ...kept].slice(0, 20);
+        return {
+          ...prev,
+          importedListsByProfile: {
+            ...(prev.importedListsByProfile || {}),
+            [pid]: nextLists,
+          },
+        };
+      });
+      if (alsoSaveToWatchlist) {
+        const allItems = lists.flatMap((l) => l.items);
+        handleSaveMultipleToWatchlist(
+          allItems,
+          lists.length === 1 ? lists[0].name : `${lists.length} lists`
+        );
+      } else {
+        const total = lists.reduce((s, l) => s + l.items.length, 0);
+        notify(
+          lists.length === 1
+            ? `Added "${lists[0].name}" (${total} titles)`
+            : `Added ${lists.length} lists (${total} titles)`
+        );
+      }
+      setRecSeed((s) => s + 1);
+    },
+    [activeProfile, handleSaveMultipleToWatchlist, notify]
+  );
+
+  const handleRemoveImportedList = useCallback(
+    (listId: string) => {
+      if (!activeProfile) return;
+      const pid = activeProfile.id;
+      const prevLists = store.importedListsByProfile?.[pid] || [];
+      const removed = prevLists.find((l) => l.id === listId);
+      if (!removed) return;
+
+      setStore((prev) => ({
+        ...prev,
+        importedListsByProfile: {
+          ...(prev.importedListsByProfile || {}),
+          [pid]: (prev.importedListsByProfile?.[pid] || []).filter((l) => l.id !== listId),
+        },
+      }));
+      setRecSeed((s) => s + 1);
+      pushUndo(`Removed list "${removed.name}"`, () => {
+        setStore((prev) => ({
+          ...prev,
+          importedListsByProfile: {
+            ...(prev.importedListsByProfile || {}),
+            [pid]: [removed, ...(prev.importedListsByProfile?.[pid] || []).filter((l) => l.id !== removed.id)],
+          },
+        }));
+        setRecSeed((s) => s + 1);
+      });
+    },
+    [activeProfile, store.importedListsByProfile, pushUndo]
+  );
 
   const handleImportJson = (raw: string) => {
     const res = validateAndParseBackup(raw);
@@ -832,12 +1019,7 @@ export default function App() {
           suspended={anyOverlayOpen}
           onPlayItem={handlePlayItem}
           onOpenItem={handleOpenItem}
-          onToggleWatchlist={(item) => {
-            const existing = activeItemStates[item.id];
-            const isSaved = existing?.status === 'watchlist' || existing?.status === 'watching';
-            upsertItemState(item, { status: isSaved ? 'dismissed' : 'watchlist', priority: existing?.priority || 'normal' });
-            notify(isSaved ? `Removed "${item.title}" from Watchlist` : `Saved "${item.title}" to Watchlist`);
-          }}
+          onToggleWatchlist={handleToggleWatchlist}
           onOpenSearch={() => setShowTvSearch(true)}
           onOpenTonightPick={() => setShowTonightPick(true)}
           onOpenProfiles={() => setShowProfileModal(true)}
@@ -854,10 +1036,14 @@ export default function App() {
         activeProfile={activeProfile}
         activeRoom={activeRoom}
         onOpenProfileModal={() => setShowProfileModal(true)}
+        onQuickSearch={() => {
+          setActiveTab('discover');
+          window.setTimeout(() => document.getElementById('discover-search')?.focus(), 60);
+        }}
         onEnterTvMode={() => setTvMode(true)}
       />
 
-      <main className="flex-1 w-full max-w-[1220px] mx-auto px-5 sm:px-8 lg:px-12 py-6 lg:py-9">
+      <main className="flex-1 w-full max-w-[1380px] mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8">
         {snapshotBanner && (
           <div className="mb-6 p-4 rounded-xl bg-cyan-400/10 border border-cyan-400/50 flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-cyan-100">
@@ -896,16 +1082,24 @@ export default function App() {
             onOpenItem={handleOpenItem}
             onResumeLastPlayed={handleResumeLastPlayed}
             onPlayItem={handlePlayItem}
+            onToggleWatchlist={handleToggleWatchlist}
             onRefreshForYou={() => setRecSeed((s) => s + 1)}
             onOpenTonightPick={() => setShowTonightPick(true)}
             onOpenJournal={() => {
               setRecapSection('journal');
               setActiveTab('recap');
             }}
-            onEnterTvMode={() => setTvMode(true)}
             onNavigate={(tab) => {
               if (tab === 'recap') setRecapSection('overview');
               setActiveTab(tab);
+            }}
+            onBrowseWithFilters={(patch) => {
+              setFilters({ ...DEFAULT_DISCOVER_FILTERS, ...patch });
+              setActiveTab('discover');
+            }}
+            onBrowseMood={(mood) => {
+              setFilters({ ...DEFAULT_DISCOVER_FILTERS, mood });
+              setActiveTab('discover');
             }}
           />
         )}
@@ -922,8 +1116,27 @@ export default function App() {
             onUpdateFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
             onResetFilters={() => setFilters(DEFAULT_DISCOVER_FILTERS)}
             onOpenItem={handleOpenItem}
+            onPlayItem={handlePlayItem}
+            onToggleWatchlist={handleToggleWatchlist}
             onOpenAddCustom={() => setShowAddCustom(true)}
             onOpenTonightPick={() => setShowTonightPick(true)}
+          />
+        )}
+
+        {activeTab === 'lists' && (
+          <ListsView
+            profileName={activeProfile.name}
+            importedLists={activeImportedLists}
+            itemStates={activeItemStates}
+            initialBrowseListId={browseListId}
+            onClearInitialBrowse={() => setBrowseListId(null)}
+            onOpenImportModal={() => setShowImportListModal(true)}
+            onAddImportedLists={handleAddImportedLists}
+            onSaveMultipleToWatchlist={handleSaveMultipleToWatchlist}
+            onRemoveImportedList={handleRemoveImportedList}
+            onOpenItem={handleOpenItem}
+            onPlayItem={handlePlayItem}
+            onToggleWatchlist={handleToggleWatchlist}
           />
         )}
 
@@ -936,7 +1149,41 @@ export default function App() {
             catalog={unifiedCatalog}
             onOpenItem={handleOpenItem}
             onPlayItem={handlePlayItem}
+            onUpdatePriority={(item, priority) => {
+              upsertItemState(item, { priority });
+            }}
+            onUpdateStatus={(item, status) => {
+              upsertItemState(item, {
+                status,
+                ...(status === 'completed' ? { completedAt: new Date().toISOString() } : {}),
+              });
+              notify(
+                status === 'completed'
+                  ? `Marked "${item.title}" completed`
+                  : `Moved "${item.title}" to Watchlist`
+              );
+            }}
             onRemoveItem={handleRemoveItemState}
+            onClearCompleted={() => {
+              const pid = activeProfile.id;
+              const prevMap = store.itemsByProfile[pid] || {};
+              const removedIds = Object.values(prevMap)
+                .filter((s) => s.status === 'completed')
+                .map((s) => s.itemId);
+              if (removedIds.length === 0) return;
+              setStore((prev) => {
+                const nextMap = { ...(prev.itemsByProfile[pid] || {}) };
+                for (const id of removedIds) delete nextMap[id];
+                return {
+                  ...prev,
+                  itemsByProfile: { ...prev.itemsByProfile, [pid]: nextMap },
+                };
+              });
+              for (const id of removedIds) {
+                void syncDeleteProfileItem(activeRoom.id, pid, id).catch(() => {});
+              }
+              notify(`Cleared ${removedIds.length} completed titles`);
+            }}
             onCreateCollection={(name) => {
               const now = new Date().toISOString();
               const col: Collection = {
@@ -968,6 +1215,7 @@ export default function App() {
                   [pid]: (prev.collectionsByProfile[pid] || []).filter((c) => c.id !== colId),
                 },
               }));
+              void syncDeleteCollection(activeRoom.id, pid, colId).catch(() => {});
               if (target) {
                 pushUndo(`Deleted collection "${name}"`, () => {
                   setStore((prev) => ({
@@ -977,10 +1225,12 @@ export default function App() {
                       [pid]: [...(prev.collectionsByProfile[pid] || []), target],
                     },
                   }));
+                  void syncCollection(target, true).catch(() => {});
                 });
               }
             }}
             onCopyListToProfile={handleCopyListToProfile}
+            onOpenImportList={() => setShowImportListModal(true)}
           />
         )}
 
@@ -995,18 +1245,31 @@ export default function App() {
 
         {activeTab === 'foryou' && (
           <ForYouView
+            profile={activeProfile}
             recommendations={recommendations}
             itemStates={activeItemStates}
+            importedLists={activeImportedLists}
             onRefresh={() => setRecSeed((s) => s + 1)}
             onOpenItem={handleOpenItem}
+            onPlayItem={handlePlayItem}
             onQuickSave={(item) => {
-              upsertItemState(item, { status: 'watchlist', priority: 'normal' });
-              notify(`Saved "${item.title}" to Watchlist`);
+              handleToggleWatchlist(item);
             }}
             onDismiss={(item) => {
               upsertItemState(item, { status: 'dismissed' });
               notify(`Dismissed "${item.title}"`);
             }}
+            onOpenTonightPick={() => setShowTonightPick(true)}
+            onOpenImportList={() => setShowImportListModal(true)}
+            onBrowseList={(listId) => {
+              setBrowseListId(listId);
+              setActiveTab('lists');
+            }}
+            onBrowseGenre={(genre) => {
+              setFilters({ ...DEFAULT_DISCOVER_FILTERS, genre });
+              setActiveTab('discover');
+            }}
+            onToggleFavoriteGenre={handleToggleFavoriteGenre}
           />
         )}
 
@@ -1017,6 +1280,7 @@ export default function App() {
             itemsByProfile={store.itemsByProfile}
             catalog={unifiedCatalog}
             onOpenItem={handleOpenItem}
+            onPlayItem={handlePlayItem}
             onCopyItemToActive={(st) => {
               upsertItemState(
                 {
@@ -1057,8 +1321,8 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-[#1F2D45] py-6 px-5 sm:px-8 lg:px-12">
-        <div className="max-w-[1220px] mx-auto flex flex-wrap items-center justify-between gap-4 text-sm text-slate-400">
+      <footer className="border-t border-[#1F2D45] py-6 px-5 sm:px-8 lg:px-10">
+        <div className="max-w-[1380px] mx-auto flex flex-wrap items-center justify-between gap-4 text-sm text-slate-400">
           <span>NightReel · Profile: <span className="text-slate-200">{activeProfile.name}</span></span>
           <div className="flex flex-wrap items-center gap-5">
             <button
@@ -1371,6 +1635,17 @@ export default function App() {
               return null;
             }
           }}
+        />
+      )}
+
+      {showImportListModal && (
+        <ImportListModal
+          profileName={activeProfile.name}
+          importedLists={activeImportedLists}
+          onClose={() => setShowImportListModal(false)}
+          onOpenListsView={() => setActiveTab('lists')}
+          onAddImportedLists={handleAddImportedLists}
+          onRemoveImportedList={handleRemoveImportedList}
         />
       )}
 

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { Monitor, Tv, Check, Cloud } from 'lucide-react';
+import { Monitor, Tv, Check, Cloud, Lock } from 'lucide-react';
 import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
+import { verifyPin } from '../utils/backup';
 import type { Profile } from '../types';
 
 interface StartupPromptProps {
@@ -22,6 +23,9 @@ export function StartupPrompt({
 }: StartupPromptProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [rememberChoice, setRememberChoice] = useState(false);
+  const [pinTarget, setPinTarget] = useState<Profile | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
 
   useRemoteFocusTrap({
     containerRef,
@@ -30,6 +34,29 @@ export function StartupPrompt({
   });
 
   const activeProfile = profiles.find((p) => p.id === selectedProfileId) || profiles[0];
+
+  const handleProfileClick = (p: Profile) => {
+    if (p.id === selectedProfileId) return;
+    if (p.pinHash) {
+      setPinTarget(p);
+      setPinInput('');
+      setPinError('');
+    } else {
+      onSelectProfile(p.id);
+    }
+  };
+
+  const handleSubmitPin = () => {
+    if (!pinTarget) return;
+    if (verifyPin(pinInput, pinTarget.pinHash)) {
+      onSelectProfile(pinTarget.id);
+      setPinTarget(null);
+      setPinInput('');
+      setPinError('');
+    } else {
+      setPinError('Incorrect PIN. Try again.');
+    }
+  };
 
   return (
     <div
@@ -107,6 +134,46 @@ export function StartupPrompt({
             )}
           </div>
 
+          {pinTarget && (
+            <div className="max-w-sm mx-auto p-4 rounded-xl bg-[#111827] border border-cyan-400/60 space-y-3 text-center">
+              <div className="flex items-center justify-center gap-2 text-cyan-300 text-sm font-medium">
+                <Lock className="w-4 h-4" aria-hidden="true" />
+                Enter 4-digit PIN for {pinTarget.name}
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  autoFocus
+                  aria-label={`4-digit PIN for ${pinTarget.name}`}
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSubmitPin();
+                  }}
+                  placeholder="••••"
+                  className="w-28 min-h-[42px] px-3 rounded-lg bg-[#0A0F1A] border border-[#1F2D45] font-mono text-lg text-white text-center tracking-widest"
+                />
+                <button
+                  type="button"
+                  onClick={handleSubmitPin}
+                  className="min-h-[42px] px-4 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm cursor-pointer"
+                >
+                  Unlock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPinTarget(null)}
+                  className="min-h-[42px] px-3 rounded-lg text-sm text-slate-400 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+              {pinError && <p className="text-xs text-rose-400">{pinError}</p>}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 max-w-3xl mx-auto">
             {profiles.map((p) => {
               const selected = p.id === selectedProfileId;
@@ -114,7 +181,7 @@ export function StartupPrompt({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => onSelectProfile(p.id)}
+                  onClick={() => handleProfileClick(p)}
                   aria-pressed={selected}
                   className={`relative p-5 rounded-2xl border-2 flex flex-col items-center gap-3 cursor-pointer transition-transform focus:outline-none focus:ring-[4px] focus:ring-cyan-400 focus:ring-offset-4 focus:ring-offset-[#070B14] focus:scale-[1.04] ${
                     selected
@@ -128,6 +195,14 @@ export function StartupPrompt({
                       className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-cyan-400 text-slate-950 flex items-center justify-center"
                     >
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                  )}
+                  {!selected && p.pinHash && (
+                    <span
+                      aria-label="PIN locked"
+                      className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-[#0A0F1A] border border-[#1F2D45] text-slate-300 flex items-center justify-center"
+                    >
+                      <Lock className="w-3 h-3" aria-hidden="true" />
                     </span>
                   )}
                   <span

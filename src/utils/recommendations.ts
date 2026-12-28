@@ -1,4 +1,4 @@
-import type { MediaItem, MediaType, Profile, ProfileItemState } from '../types';
+import type { ImportedList, MediaItem, MediaType, Profile, ProfileItemState } from '../types';
 
 export interface Recommendation {
   item: MediaItem;
@@ -48,43 +48,80 @@ export function buildRecommendations(
   itemStates: Record<string, ProfileItemState>,
   profile: Profile | null,
   seed = 1,
-  limit = 12
+  limit = 24,
+  importedLists: ImportedList[] = []
 ): Recommendation[] {
   const rand = mulberry32(seed * 2654435761);
   const genreWeights = new Map<string, number>();
-  const vibeWeights = new Map<string, number>();
+  const genreExamples = new Map<string, string>();
+  const listGenreSource = new Map<string, string>();
+  const importedItemSources = new Map<string, string[]>();
+  const typeWeights = new Map<MediaType, number>();
   const seenFranchises = new Set<string>();
-  const likedTitles: string[] = [];
+  const decadeWeights = new Map<number, number>();
+  let hasSignal = false;
 
   if (profile?.favoriteGenres?.length) {
     for (const g of profile.favoriteGenres) {
-      genreWeights.set(g.toLowerCase(), (genreWeights.get(g.toLowerCase()) || 0) + 2.5);
+      genreWeights.set(g.toLowerCase(), (genreWeights.get(g.toLowerCase()) || 0) + 2.6);
+      hasSignal = true;
+    }
+  }
+
+  // Learn taste from imported external & community lists (IMDb, Letterboxd, Trakt, TMDB)
+  for (const list of importedLists) {
+    const seenInList = new Set<string>();
+    for (const item of list.items || []) {
+      if (seenInList.has(item.id)) continue;
+      seenInList.add(item.id);
+      const existingSources = importedItemSources.get(item.id) || [];
+      if (!existingSources.includes(list.name)) {
+        existingSources.push(list.name);
+        importedItemSources.set(item.id, existingSources);
+      }
+      hasSignal = true;
+      typeWeights.set(item.type, (typeWeights.get(item.type) || 0) + 0.32);
+      if (item.year && item.year >= 1970) {
+        const decade = Math.floor(item.year / 10) * 10;
+        decadeWeights.set(decade, (decadeWeights.get(decade) || 0) + 0.22);
+      }
+      for (const g of item.genres || []) {
+        const key = g.toLowerCase();
+        genreWeights.set(key, (genreWeights.get(key) || 0) + 0.45);
+        if (!listGenreSource.has(key)) listGenreSource.set(key, list.name);
+      }
     }
   }
 
   for (const state of Object.values(itemStates)) {
     const sign =
       state.status === 'dismissed' || (typeof state.rating === 'number' && state.rating <= 4)
-        ? -3.5
+        ? -3.8
         : state.loved || (typeof state.rating === 'number' && state.rating >= 8)
-        ? 3.2
+        ? 3.4
         : state.priority === 'high'
-        ? 2.2
+        ? 2.4
         : state.status === 'completed' || state.status === 'watching'
-        ? 1.4
-        : 0.6;
+        ? 1.5
+        : 0.7;
 
-    if (sign > 1.5 && state.title) likedTitles.push(state.title);
+    if (sign > 0) {
+      hasSignal = true;
+      typeWeights.set(state.type, (typeWeights.get(state.type) || 0) + sign * 0.4);
+      if (state.year && state.year >= 1970) {
+        const decade = Math.floor(state.year / 10) * 10;
+        decadeWeights.set(decade, (decadeWeights.get(decade) || 0) + sign * 0.3);
+      }
+    }
     if (state.status === 'completed' || state.status === 'dismissed') {
       seenFranchises.add(franchiseKey(state.title));
     }
     for (const g of state.genres || []) {
       const key = g.toLowerCase();
       genreWeights.set(key, (genreWeights.get(key) || 0) + sign);
-    }
-    for (const v of state.vibeTags || []) {
-      const key = v.toLowerCase();
-      vibeWeights.set(key, (vibeWeights.get(key) || 0) + (sign > 0 ? 1.2 : -1.0));
+      if (sign >= 2.2 && state.title && !genreExamples.has(key)) {
+        genreExamples.set(key, state.title);
+      }
     }
   }
 
@@ -97,42 +134,76 @@ export function buildRecommendations(
     if (state?.status === 'completed' || state?.status === 'dismissed') continue;
     usedIds.add(item.id);
 
-    let score = (item.rating || 6.5) * 0.65;
+    let score = (item.rating || 6.5) * 0.72;
     let bestGenre = '';
     let bestGenreScore = 0;
+    let exampleTitle = '';
+    let matchedListGenre = '';
 
     for (const g of item.genres || []) {
-      const w = genreWeights.get(g.toLowerCase()) || 0;
-      score += w * 0.9;
+      const key = g.toLowerCase();
+      const w = genreWeights.get(key) || 0;
+      score += Math.min(4.8, w * 0.85);
       if (w > bestGenreScore) {
         bestGenreScore = w;
         bestGenre = g;
+        exampleTitle = genreExamples.get(key) || '';
+        matchedListGenre = listGenreSource.get(key) || '';
       }
     }
 
-    if (state?.priority === 'high') score += 2.0;
+    const listHits = importedItemSources.get(item.id) || [];
+    const fromImportedList = listHits[0] || '';
+    if (listHits.length > 0) {
+      score += 2.3 + Math.min(3.3, (listHits.length - 1) * 1.15);
+    }
+
+    // Format & era gentle affinity
+    score += Math.min(1.8, Math.max(-1.0, (typeWeights.get(item.type) || 0) * 0.25));
+    if (item.year && item.year >= 1970) {
+      const decade = Math.floor(item.year / 10) * 10;
+      score += Math.min(1.0, (decadeWeights.get(decade) || 0) * 0.18);
+    }
+
+    // Prefer items with crisp artwork
+    if (item.backdropUrl) score += 0.35;
+    if (item.posterUrl) score += 0.25;
+
+    if (state?.priority === 'high') score += 2.2;
+    if (state?.status === 'watchlist') score += 0.8;
     if (profile?.preferredMaxRuntime && item.runtimeMin > 0 && item.runtimeMin <= profile.preferredMaxRuntime) {
       score += 0.9;
     }
 
     const fk = franchiseKey(item.title);
-    if (seenFranchises.has(fk)) score -= 3.5;
+    if (seenFranchises.has(fk)) score -= 3.8;
 
-    // Slight deterministic jitter so Refresh rotates fresh picks cleanly
-    const isFresh = bestGenreScore <= 0 && !state;
-    score += rand() * 2.1 + (isFresh ? 0.6 : 0);
+    const isFresh = bestGenreScore <= 0 && !state && !fromImportedList;
+    score += rand() * 1.9 + (isFresh ? 0.55 : 0);
 
     let reason = 'Fresh discovery outside your usual rotation';
     if (state?.priority === 'high') {
-      reason = 'High priority in your watchlist';
+      reason = 'High priority on your watchlist';
+    } else if (state?.status === 'watchlist') {
+      reason = 'Saved in your watchlist — ready tonight';
+    } else if (listHits.length >= 2) {
+      reason = `In ${listHits.length} of your lists · ${listHits[0]}`;
+    } else if (fromImportedList) {
+      reason = `From ${fromImportedList}`;
+    } else if (exampleTitle && bestGenre) {
+      reason = `Because you liked ${exampleTitle} · ${bestGenre}`;
+    } else if (matchedListGenre && bestGenre) {
+      reason = `Matches ${matchedListGenre} · ${bestGenre}`;
     } else if (bestGenre && bestGenreScore > 0) {
-      reason = likedTitles.length
-        ? `Matches ${bestGenre} picks you liked`
-        : `Strong ${bestGenre} pick for your taste`;
-    } else if (item.rating >= 8.2) {
-      reason = `Critically praised (${item.rating.toFixed(1)}/10) fresh pick`;
+      reason = hasSignal
+        ? `Matches your taste for ${bestGenre}`
+        : `Strong ${bestGenre} pick for tonight`;
+    } else if (item.rating >= 8.3) {
+      reason = `Critically acclaimed · ${item.rating.toFixed(1)}/10`;
     } else if (item.type === 'anime') {
       reason = 'Standout anime worth trying tonight';
+    } else if (item.year >= new Date().getFullYear() - 1) {
+      reason = `Trending ${item.year} release`;
     }
 
     scored.push({ item, score, reason });
@@ -140,7 +211,7 @@ export function buildRecommendations(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Enforce anti-franchise-spam and mix ~25% fresh picks
+  // Enforce anti-franchise-spam and blend in fresh discoveries
   const finalPicks: Recommendation[] = [];
   const usedFranchises = new Set<string>();
   const freshBucket = scored.filter((s) => s.reason.toLowerCase().includes('fresh'));
@@ -156,11 +227,198 @@ export function buildRecommendations(
   if (finalPicks.length >= 6 && freshBucket.length > 0) {
     const candidate = freshBucket.find((f) => !finalPicks.some((p) => p.item.id === f.item.id));
     if (candidate) {
-      finalPicks[finalPicks.length - 1] = candidate;
+      finalPicks[Math.min(finalPicks.length - 1, 5)] = candidate;
     }
   }
 
   return finalPicks.slice(0, limit);
+}
+
+export interface TasteProfileSummary {
+  topGenres: Array<{ genre: string; score: number }>;
+  preferredType: MediaType | null;
+  avgRated: number | null;
+  ratedCount: number;
+  lovedCount: number;
+  completedCount: number;
+  watchlistCount: number;
+  hasSignals: boolean;
+}
+
+export function computeTasteProfile(
+  itemStates: Record<string, ProfileItemState>,
+  profile: Profile | null,
+  importedLists: ImportedList[] = []
+): TasteProfileSummary {
+  const genreScores = new Map<string, number>();
+  const typeCounts = new Map<MediaType, number>();
+  let ratedSum = 0;
+  let ratedCount = 0;
+  let lovedCount = 0;
+  let completedCount = 0;
+  let watchlistCount = 0;
+
+  for (const g of profile?.favoriteGenres || []) {
+    genreScores.set(g, (genreScores.get(g) || 0) + 2);
+  }
+
+  for (const list of importedLists) {
+    for (const item of list.items || []) {
+      typeCounts.set(item.type, (typeCounts.get(item.type) || 0) + 0.35);
+      for (const g of item.genres || []) {
+        genreScores.set(g, (genreScores.get(g) || 0) + 0.35);
+      }
+    }
+  }
+
+  for (const st of Object.values(itemStates)) {
+    if (st.status === 'completed') completedCount += 1;
+    if (st.status === 'watchlist' || st.status === 'watching') watchlistCount += 1;
+    if (st.loved) lovedCount += 1;
+    if (typeof st.rating === 'number' && st.rating > 0) {
+      ratedSum += st.rating;
+      ratedCount += 1;
+    }
+    const w =
+      st.status === 'dismissed'
+        ? -2
+        : st.loved || (typeof st.rating === 'number' && st.rating >= 8)
+        ? 3
+        : st.priority === 'high'
+        ? 2
+        : st.status === 'completed' || st.status === 'watching'
+        ? 1.2
+        : 0.6;
+    if (w > 0) {
+      typeCounts.set(st.type, (typeCounts.get(st.type) || 0) + w);
+    }
+    for (const g of st.genres || []) {
+      genreScores.set(g, (genreScores.get(g) || 0) + w);
+    }
+  }
+
+  const topGenres = Array.from(genreScores.entries())
+    .filter(([, s]) => s > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([genre, score]) => ({ genre, score }));
+
+  const topTypeEntry = Array.from(typeCounts.entries()).sort((a, b) => b[1] - a[1])[0];
+
+  return {
+    topGenres,
+    preferredType: topTypeEntry ? topTypeEntry[0] : null,
+    avgRated: ratedCount > 0 ? Number((ratedSum / ratedCount).toFixed(1)) : null,
+    ratedCount,
+    lovedCount,
+    completedCount,
+    watchlistCount,
+    hasSignals:
+      topGenres.length > 0 ||
+      completedCount > 0 ||
+      lovedCount > 0 ||
+      ratedCount > 0 ||
+      importedLists.length > 0,
+  };
+}
+
+export interface BrowseShelf {
+  id: string;
+  title: string;
+  subtitle: string;
+  items: MediaItem[];
+  seeAllFilter?: { type?: MediaType | 'all'; minRating?: number; hiddenGemsOnly?: boolean; sortBy?: 'trending' | 'rating' | 'newest' | 'runtime' };
+}
+
+export function buildBrowseShelves(catalog: MediaItem[]): BrowseShelf[] {
+  const dedupe = (list: MediaItem[], max = 14) => {
+    const seen = new Set<string>();
+    const out: MediaItem[] = [];
+    for (const it of list) {
+      if (seen.has(it.id)) continue;
+      seen.add(it.id);
+      out.push(it);
+      if (out.length >= max) break;
+    }
+    return out;
+  };
+
+  const movies = dedupe(catalog.filter((c) => c.type === 'movie'));
+  const tvShows = dedupe(catalog.filter((c) => c.type === 'tv'));
+  const anime = dedupe(catalog.filter((c) => c.type === 'anime'));
+  const acclaimed = dedupe(
+    [...catalog].filter((c) => c.rating >= 8.0).sort((a, b) => b.rating - a.rating)
+  );
+  const hiddenGems = dedupe(
+    [...catalog]
+      .filter((c) => c.rating >= 7.5 && (c.popularity ?? 50) <= 82)
+      .sort((a, b) => b.rating - a.rating)
+  );
+  const quickPicks = dedupe(
+    catalog.filter((c) =>
+      c.type === 'movie'
+        ? c.runtimeMin > 0 && c.runtimeMin <= 105
+        : c.runtimeMin > 0 && c.runtimeMin <= 36
+    )
+  );
+
+  const shelves: BrowseShelf[] = [];
+  if (movies.length > 0) {
+    shelves.push({
+      id: 'movies',
+      title: 'Trending movies',
+      subtitle: 'Popular features and top-rated picks in rotation',
+      items: movies,
+      seeAllFilter: { type: 'movie' },
+    });
+  }
+  if (tvShows.length > 0) {
+    shelves.push({
+      id: 'tv',
+      title: 'Series worth starting',
+      subtitle: 'Bingeable dramas, comedies, and limited series',
+      items: tvShows,
+      seeAllFilter: { type: 'tv' },
+    });
+  }
+  if (anime.length > 0) {
+    shelves.push({
+      id: 'anime',
+      title: 'Standout anime',
+      subtitle: 'Fan-favorite and critically loved Japanese animation',
+      items: anime,
+      seeAllFilter: { type: 'anime' },
+    });
+  }
+  if (acclaimed.length >= 4) {
+    shelves.push({
+      id: 'acclaimed',
+      title: 'Critically acclaimed',
+      subtitle: 'Highest-rated titles across movies, TV, and anime (8.0+)',
+      items: acclaimed,
+      seeAllFilter: { minRating: 8, sortBy: 'rating' },
+    });
+  }
+  if (hiddenGems.length >= 4) {
+    shelves.push({
+      id: 'gems',
+      title: 'Hidden gems',
+      subtitle: 'High ratings without dominating the mainstream feed',
+      items: hiddenGems,
+      seeAllFilter: { hiddenGemsOnly: true },
+    });
+  }
+  if (quickPicks.length >= 4) {
+    shelves.push({
+      id: 'quick',
+      title: 'Quick tonight watches',
+      subtitle: 'Snappy episodes and tighter features for weeknights',
+      items: quickPicks,
+      seeAllFilter: { sortBy: 'runtime' },
+    });
+  }
+
+  return shelves;
 }
 
 export function buildDoubleFeaturePairings(
