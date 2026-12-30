@@ -1,4 +1,4 @@
-import { Search, Tv } from 'lucide-react';
+import { Search, Smartphone, Tv } from 'lucide-react';
 import type { NavTab, Profile, Room } from '../types';
 
 interface TopBarProps {
@@ -9,6 +9,7 @@ interface TopBarProps {
   onOpenProfileModal: () => void;
   onQuickSearch?: () => void;
   onEnterTvMode?: () => void;
+  onEnterPhoneMode?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
@@ -27,6 +28,7 @@ export function TopBar({
   onOpenProfileModal,
   onQuickSearch,
   onEnterTvMode,
+  onEnterPhoneMode,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 bg-[#0A0F1A]/88 backdrop-blur-md border-b border-[#1F2D45]/75">
@@ -77,6 +79,18 @@ export function TopBar({
             >
               <Search className="w-4 h-4" aria-hidden="true" />
               <span className="hidden lg:inline">Search</span>
+            </button>
+          )}
+          {onEnterPhoneMode && (
+            <button
+              type="button"
+              onClick={onEnterPhoneMode}
+              aria-label="Enter Phone Mode"
+              title="Phone Mode"
+              className="min-h-[40px] px-2.5 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 hover:text-cyan-200 flex items-center gap-1.5 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Smartphone className="w-4 h-4 shrink-0 text-cyan-400" aria-hidden="true" />
+              <span className="hidden xl:inline">Phone</span>
             </button>
           )}
           {onEnterTvMode && (

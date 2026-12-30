@@ -3,17 +3,20 @@ import type { UndoEntry } from '../types';
 
 interface UndoToastProps {
   entries: UndoEntry[];
+  phoneMode?: boolean;
   onUndo: (id: string) => void;
   onDismiss: (id: string) => void;
 }
 
-export function UndoToast({ entries, onUndo, onDismiss }: UndoToastProps) {
+export function UndoToast({ entries, phoneMode = false, onUndo, onDismiss }: UndoToastProps) {
   if (entries.length === 0) return null;
   const latest = entries[entries.length - 1];
 
   return (
     <div
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-sm bg-[#162032] border border-[#2B3D5B] rounded-xl px-4 py-3 flex items-center justify-between gap-3"
+      className={`fixed left-4 right-4 sm:left-auto sm:right-6 z-50 sm:max-w-sm bg-[#162032] border border-[#2B3D5B] rounded-xl px-4 py-3 flex items-center justify-between gap-3 ${
+        phoneMode ? 'bottom-[74px]' : 'bottom-4'
+      }`}
       role="status"
       aria-live="polite"
     >

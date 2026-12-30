@@ -18,6 +18,7 @@ import {
 } from '../lib/catalog';
 import { createId } from '../utils/backup';
 import { MediaCard } from './MediaCard';
+import { PhonePosterCard } from './PhonePosterCard';
 import type {
   CuratedListSummary,
   ImportedList,
@@ -53,6 +54,7 @@ interface ListsViewProps {
   onOpenItem: (item: MediaItem) => void;
   onPlayItem: (item: MediaItem, season?: number, episode?: number) => void;
   onToggleWatchlist: (item: MediaItem) => void;
+  phoneMode?: boolean;
 }
 
 const TABS: ListsFilterTab[] = [
@@ -77,6 +79,7 @@ export function ListsView({
   onOpenItem,
   onPlayItem,
   onToggleWatchlist,
+  phoneMode = false,
 }: ListsViewProps) {
   const [curatedLists, setCuratedLists] = useState<CuratedListSummary[]>([]);
   const [loadingLists, setLoadingLists] = useState(true);
@@ -532,6 +535,17 @@ export function ListsView({
             >
               Clear filters
             </button>
+          </div>
+        ) : phoneMode ? (
+          <div className="grid grid-cols-3 gap-2.5">
+            {browsedFilteredItems.map((item) => (
+              <PhonePosterCard
+                key={item.id}
+                item={item}
+                state={itemStates[item.id]}
+                onOpen={onOpenItem}
+              />
+            ))}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-4 gap-y-6">

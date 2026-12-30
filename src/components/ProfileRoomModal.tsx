@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut, Tv } from 'lucide-react';
+import { X, Plus, Trash2, Lock, Cloud, Download, Volume2, VolumeX, LogOut, Tv, Smartphone } from 'lucide-react';
 import { verifyPin } from '../utils/backup';
 import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { Profile } from '../types';
 
 const COLORS = ['#22D3EE', '#38BDF8', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#FB7185', '#94A3B8'];
@@ -12,7 +13,9 @@ interface ProfileRoomModalProps {
   activeProfile: Profile;
   signedInEmail?: string | null;
   tvMode?: boolean;
+  phoneMode?: boolean;
   onToggleTvMode?: () => void;
+  onTogglePhoneMode?: () => void;
   onClose: () => void;
   onSwitchProfile: (profileId: string) => void;
   onCreateProfile: (data: { name: string; avatarGlyph: string; avatarColor: string; pin: string }) => void;
@@ -29,7 +32,9 @@ export function ProfileRoomModal({
   activeProfile,
   signedInEmail,
   tvMode = false,
+  phoneMode = false,
   onToggleTvMode,
+  onTogglePhoneMode,
   onClose,
   onSwitchProfile,
   onCreateProfile,
@@ -298,7 +303,7 @@ export function ProfileRoomModal({
                   onToggleTvMode();
                   onClose();
                 }}
-                className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${
+                className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
                   tvMode
                     ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
                     : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-cyan-400'
@@ -308,22 +313,42 @@ export function ProfileRoomModal({
                 TV Mode: {tvMode ? 'On' : 'Off'}
               </button>
             )}
+            {onTogglePhoneMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTogglePhoneMode();
+                  onClose();
+                }}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                  phoneMode
+                    ? 'bg-cyan-400/15 border-cyan-400 text-cyan-200'
+                    : 'bg-[#111827] border-[#1F2D45] text-slate-200 hover:border-cyan-400'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                Phone Mode: {phoneMode ? 'On' : 'Off'}
+              </button>
+            )}
           </div>
         </section>
 
         {/* Sync & Backup Footer Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1F2D45] pt-5">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenBackup();
-            }}
-            className="min-h-[42px] px-4 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 text-xs font-medium text-cyan-300 flex items-center gap-2"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            Backup, JSON &amp; QR transfer
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenBackup();
+              }}
+              className="min-h-[42px] px-4 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400 text-xs font-medium text-cyan-300 flex items-center gap-2 cursor-pointer"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              Backup, JSON &amp; QR transfer
+            </button>
+            <PWAInstallButton variant="compact" />
+          </div>
 
           {signedInEmail ? (
             <button

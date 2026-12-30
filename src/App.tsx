@@ -60,6 +60,14 @@ import { UndoToast } from './components/UndoToast';
 import { TvModeView } from './components/TvModeView';
 import { TvSearchOverlay } from './components/TvSearchOverlay';
 import { StartupPrompt } from './components/StartupPrompt';
+import { PhoneModeShell } from './components/PhoneModeShell';
+import { PhoneHomeView } from './components/PhoneHomeView';
+import { PhoneDiscoverView } from './components/PhoneDiscoverView';
+import { PhoneWatchlistView } from './components/PhoneWatchlistView';
+import { PhoneSearchSheet } from './components/PhoneSearchSheet';
+import { PhoneTitleDetailSheet } from './components/PhoneTitleDetailSheet';
+import { MobilePlayer } from './components/MobilePlayer';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type {
   Collection,
   CustomEntry,
@@ -105,27 +113,69 @@ export default function App() {
   const [showImportListModal, setShowImportListModal] = useState(false);
   const [browseListId, setBrowseListId] = useState<string | null>(null);
   const [showTvSearch, setShowTvSearch] = useState(false);
+  const [showMobileMore, setShowMobileMore] = useState(false);
+  const [showMobileSearch, setShowMobileSearch] = useState(false);
   const [recapSection, setRecapSection] = useState<'overview' | 'journal'>('overview');
-  const [tvMode, setTvMode] = useState<boolean>(() => {
+  const [deviceMode, setDeviceMode] = useState<'standard' | 'phone' | 'tv'>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('tv') === '1') return true;
-      if (params.get('tv') === '0') return false;
-      const saved = window.localStorage.getItem('nightreel_tv_mode');
-      if (saved === '1') return true;
-      if (saved === '0') return false;
-      return /Web0S|LG Browser|Xbox|SMART-TV|BRAVIA|Tizen|Roku|FireTV|AFT|AppleTV|PlayStation/i.test(
-        navigator.userAgent || ''
-      );
+      if (params.get('tv') === '1') return 'tv';
+      if (params.get('phone') === '1') return 'phone';
+      if (params.get('tv') === '0' || params.get('phone') === '0') return 'standard';
+      const savedDevice = window.localStorage.getItem('nightreel_device_mode');
+      if (savedDevice === 'tv' || savedDevice === 'phone' || savedDevice === 'standard') {
+        return savedDevice;
+      }
+      const savedTv = window.localStorage.getItem('nightreel_tv_mode');
+      if (savedTv === '1') return 'tv';
+      const ua = navigator.userAgent || '';
+      if (/Web0S|LG Browser|Xbox|SMART-TV|BRAVIA|Tizen|Roku|FireTV|AFT|AppleTV|PlayStation/i.test(ua)) {
+        return 'tv';
+      }
+      if (
+        /iPhone|iPod|Android.*Mobile|Windows Phone|Mobile Safari/i.test(ua) ||
+        window.innerWidth < 768
+      ) {
+        return 'phone';
+      }
+      return 'standard';
     } catch {
-      return false;
+      return 'standard';
     }
   });
+  const tvMode = deviceMode === 'tv';
+  const phoneMode = deviceMode === 'phone';
+  const setDeviceModePersisted = useCallback((next: 'standard' | 'phone' | 'tv') => {
+    setDeviceMode(next);
+    setShowMobileMore(false);
+    setShowMobileSearch(false);
+    if (next !== 'tv') setShowTvSearch(false);
+    try {
+      window.localStorage.setItem('nightreel_device_mode', next);
+      window.localStorage.setItem('nightreel_tv_mode', next === 'tv' ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [showStartupPrompt, setShowStartupPrompt] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('tv') === '1' || params.get('tv') === '0') return false;
-      return window.localStorage.getItem('nightreel_mode_remembered') !== '1';
+      if (
+        params.get('tv') === '1' ||
+        params.get('tv') === '0' ||
+        params.get('phone') === '1' ||
+        params.get('phone') === '0'
+      ) {
+        return false;
+      }
+      if (window.localStorage.getItem('nightreel_mode_remembered') === '1') return false;
+      const ua = navigator.userAgent || '';
+      const isTvUa = /Web0S|LG Browser|Xbox|SMART-TV|BRAVIA|Tizen|Roku|FireTV|AFT|AppleTV|PlayStation/i.test(ua);
+      const isPhoneDevice =
+        !isTvUa &&
+        (/iPhone|iPod|Android.*Mobile|Windows Phone/i.test(ua) || window.innerWidth < 768);
+      if (isPhoneDevice) return false;
+      return true;
     } catch {
       return true;
     }
@@ -153,13 +203,24 @@ export default function App() {
     saveLocalStore(store);
   }, [store]);
 
+  // Follow viewport resize only when no explicit mode is pinned via localStorage or URL
   useEffect(() => {
-    try {
-      window.localStorage.setItem('nightreel_tv_mode', tvMode ? '1' : '0');
-    } catch {
-      // ignore storage errors
-    }
-  }, [tvMode]);
+    const onResize = () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('tv') || params.get('phone')) return;
+        const pinned = window.localStorage.getItem('nightreel_device_mode');
+        if (pinned) return;
+        const ua = navigator.userAgent || '';
+        if (/Web0S|LG Browser|Xbox|SMART-TV|BRAVIA|Tizen|Roku|FireTV|AFT|AppleTV|PlayStation/i.test(ua)) return;
+        setDeviceMode(window.innerWidth < 768 ? 'phone' : 'standard');
+      } catch {
+        // ignore resize errors
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Startup connection check & auth listener
   useEffect(() => {
@@ -390,6 +451,8 @@ export default function App() {
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
         if (selectedItem) setSelectedItem(null);
+        else if (showMobileSearch) setShowMobileSearch(false);
+        else if (showMobileMore) setShowMobileMore(false);
         else if (showTonightPick) setShowTonightPick(false);
         else if (showAddCustom) setShowAddCustom(false);
         else if (showProfileModal) setShowProfileModal(false);
@@ -403,25 +466,26 @@ export default function App() {
         e.preventDefault();
         if (tvMode) {
           setShowTvSearch(true);
+        } else if (phoneMode) {
+          setShowMobileSearch(true);
         } else {
           setActiveTab('discover');
           window.setTimeout(() => document.getElementById('discover-search')?.focus(), 40);
         }
       } else if (e.key.toLowerCase() === 't' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        setTvMode((prev) => {
-          if (prev) setShowTvSearch(false);
-          return !prev;
-        });
+        setDeviceModePersisted(tvMode ? 'standard' : 'tv');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playingSession, tvMode, selectedItem, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showImportListModal, showTvSearch]);
+  }, [playingSession, tvMode, phoneMode, selectedItem, showMobileSearch, showMobileMore, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showImportListModal, showTvSearch, setDeviceModePersisted]);
 
   const anyOverlayOpen = Boolean(
     showStartupPrompt ||
     showTvSearch ||
+    showMobileSearch ||
+    showMobileMore ||
     playingSession ||
     selectedItem ||
     showTonightPick ||
@@ -514,7 +578,7 @@ export default function App() {
       activeProfileId: profile.id,
     }));
     if (data.startInTvMode) {
-      setTvMode(true);
+      setDeviceModePersisted('tv');
     }
     void syncCreateRoom(room).then(() => syncProfile(profile, true)).catch(() => {});
   };
@@ -992,10 +1056,12 @@ export default function App() {
         signedInEmail={user?.email}
         onSelectProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
         onLaunch={(useTv, remember) => {
-          setTvMode(useTv);
+          const nextMode = useTv ? 'tv' : 'standard';
+          setDeviceMode(nextMode);
           try {
             window.localStorage.setItem('nightreel_tv_mode', useTv ? '1' : '0');
             if (remember) {
+              window.localStorage.setItem('nightreel_device_mode', nextMode);
               window.localStorage.setItem('nightreel_mode_remembered', '1');
             }
           } catch {
@@ -1023,11 +1089,237 @@ export default function App() {
           onOpenSearch={() => setShowTvSearch(true)}
           onOpenTonightPick={() => setShowTonightPick(true)}
           onOpenProfiles={() => setShowProfileModal(true)}
-          onExitTvMode={() => {
-            setShowTvSearch(false);
-            setTvMode(false);
-          }}
+          onExitTvMode={() => setDeviceModePersisted('standard')}
         />
+      ) : phoneMode ? (
+        <PhoneModeShell
+          activeTab={activeTab}
+          activeProfile={activeProfile}
+          showMore={showMobileMore}
+          onSelectTab={setActiveTab}
+          onToggleMore={setShowMobileMore}
+          onOpenSearch={() => setShowMobileSearch(true)}
+          onOpenProfileModal={() => setShowProfileModal(true)}
+          onOpenImportList={() => setShowImportListModal(true)}
+          onOpenBackup={() => setShowBackupModal(true)}
+          onOpenRecap={(section) => {
+            setRecapSection(section);
+            setActiveTab('recap');
+          }}
+          onSwitchToDesktop={() => setDeviceModePersisted('standard')}
+          onSwitchToTv={() => setDeviceModePersisted('tv')}
+        >
+          {snapshotBanner && (
+            <div className="mb-4 p-3 rounded-xl bg-cyan-400/10 border border-cyan-400/50 space-y-2">
+              <p className="text-xs text-cyan-100">
+                Shared snapshot: <strong>{snapshotBanner.title}</strong> ({snapshotBanner.count} titles)
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleImportSharedSnapshot}
+                  className="min-h-[40px] px-3.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-xs"
+                >
+                  Import
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSnapshotBanner(null);
+                    window.history.replaceState(null, '', window.location.pathname);
+                  }}
+                  className="min-h-[40px] px-3 rounded-lg text-xs text-slate-300"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'home' && (
+            <PhoneHomeView
+              profile={activeProfile}
+              itemStates={activeItemStates}
+              catalog={unifiedCatalog}
+              recommendations={recommendations}
+              loadingCatalog={loadingCatalog}
+              onOpenItem={handleOpenItem}
+              onResumeLastPlayed={handleResumeLastPlayed}
+              onPlayItem={handlePlayItem}
+              onToggleWatchlist={handleToggleWatchlist}
+              onRefreshForYou={() => setRecSeed((s) => s + 1)}
+              onOpenTonightPick={() => setShowTonightPick(true)}
+              onNavigate={(tab) => {
+                if (tab === 'recap') setRecapSection('overview');
+                setActiveTab(tab);
+              }}
+              onBrowseMood={(mood) => {
+                setFilters({ ...DEFAULT_DISCOVER_FILTERS, mood });
+                setActiveTab('discover');
+              }}
+            />
+          )}
+
+          {activeTab === 'discover' && (
+            <PhoneDiscoverView
+              items={filteredDiscover}
+              allGenres={allGenres}
+              filters={filters}
+              itemStates={activeItemStates}
+              loading={loadingCatalog}
+              searching={searching}
+              onUpdateFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
+              onResetFilters={() => setFilters(DEFAULT_DISCOVER_FILTERS)}
+              onOpenItem={handleOpenItem}
+              onOpenAddCustom={() => setShowAddCustom(true)}
+              onOpenTonightPick={() => setShowTonightPick(true)}
+            />
+          )}
+
+          {activeTab === 'lists' && (
+            <ListsView
+              phoneMode={true}
+              profileName={activeProfile.name}
+              importedLists={activeImportedLists}
+              itemStates={activeItemStates}
+              initialBrowseListId={browseListId}
+              onClearInitialBrowse={() => setBrowseListId(null)}
+              onOpenImportModal={() => setShowImportListModal(true)}
+              onAddImportedLists={handleAddImportedLists}
+              onSaveMultipleToWatchlist={handleSaveMultipleToWatchlist}
+              onRemoveImportedList={handleRemoveImportedList}
+              onOpenItem={handleOpenItem}
+              onPlayItem={handlePlayItem}
+              onToggleWatchlist={handleToggleWatchlist}
+            />
+          )}
+
+          {activeTab === 'watchlist' && (
+            <PhoneWatchlistView
+              itemStates={activeItemStates}
+              catalog={unifiedCatalog}
+              onOpenItem={handleOpenItem}
+              onPlayItem={handlePlayItem}
+              onUpdateStatus={(item, status) => {
+                upsertItemState(item, {
+                  status,
+                  ...(status === 'completed' ? { completedAt: new Date().toISOString() } : {}),
+                });
+                notify(
+                  status === 'completed'
+                    ? `Marked "${item.title}" watched`
+                    : `Moved "${item.title}" to Watchlist`
+                );
+              }}
+              onRemoveItem={handleRemoveItemState}
+              onClearCompleted={() => {
+                const pid = activeProfile.id;
+                const prevMap = store.itemsByProfile[pid] || {};
+                const removedIds = Object.values(prevMap)
+                  .filter((s) => s.status === 'completed')
+                  .map((s) => s.itemId);
+                if (removedIds.length === 0) return;
+                setStore((prev) => {
+                  const nextMap = { ...(prev.itemsByProfile[pid] || {}) };
+                  for (const id of removedIds) delete nextMap[id];
+                  return {
+                    ...prev,
+                    itemsByProfile: { ...prev.itemsByProfile, [pid]: nextMap },
+                  };
+                });
+                for (const id of removedIds) {
+                  void syncDeleteProfileItem(activeRoom.id, pid, id).catch(() => {});
+                }
+                notify(`Cleared ${removedIds.length} completed titles`);
+              }}
+              onOpenImportList={() => setShowImportListModal(true)}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
+            <CalendarView
+              entries={schedule}
+              loading={loadingSchedule}
+              itemStates={activeItemStates}
+              onOpenItem={handleOpenItem}
+            />
+          )}
+
+          {activeTab === 'foryou' && (
+            <ForYouView
+              profile={activeProfile}
+              recommendations={recommendations}
+              itemStates={activeItemStates}
+              importedLists={activeImportedLists}
+              onRefresh={() => setRecSeed((s) => s + 1)}
+              onOpenItem={handleOpenItem}
+              onPlayItem={handlePlayItem}
+              onQuickSave={(item) => handleToggleWatchlist(item)}
+              onDismiss={(item) => {
+                upsertItemState(item, { status: 'dismissed' });
+                notify(`Dismissed "${item.title}"`);
+              }}
+              onOpenTonightPick={() => setShowTonightPick(true)}
+              onOpenImportList={() => setShowImportListModal(true)}
+              onBrowseList={(listId) => {
+                setBrowseListId(listId);
+                setActiveTab('lists');
+              }}
+              onBrowseGenre={(genre) => {
+                setFilters({ ...DEFAULT_DISCOVER_FILTERS, genre });
+                setActiveTab('discover');
+              }}
+              onToggleFavoriteGenre={handleToggleFavoriteGenre}
+            />
+          )}
+
+          {activeTab === 'compare' && (
+            <CompareView
+              activeProfile={activeProfile}
+              allProfiles={roomProfiles}
+              itemsByProfile={store.itemsByProfile}
+              catalog={unifiedCatalog}
+              onOpenItem={handleOpenItem}
+              onPlayItem={handlePlayItem}
+              onCopyItemToActive={(st) => {
+                upsertItemState(
+                  {
+                    id: st.itemId,
+                    title: st.title,
+                    type: st.type,
+                    year: st.year || 2024,
+                    runtimeMin: st.runtimeMin || 45,
+                    rating: st.ratingAvg || 0,
+                    genres: st.genres || [],
+                    overview: '',
+                    posterUrl: st.posterUrl,
+                    cast: [],
+                    directors: [],
+                    triggerWarnings: [],
+                    tmdbId: st.tmdbId,
+                    imdbId: st.imdbId,
+                    sourceProvider: 'custom',
+                  },
+                  { status: 'watchlist', priority: 'normal' }
+                );
+                notify(`Added "${st.title}" to ${activeProfile.name}'s list`);
+              }}
+              onOpenProfileModal={() => setShowProfileModal(true)}
+            />
+          )}
+
+          {activeTab === 'recap' && (
+            <RecapView
+              profile={activeProfile}
+              stats={stats}
+              itemStates={activeItemStates}
+              catalog={unifiedCatalog}
+              initialSection={recapSection}
+              onOpenItem={handleOpenItem}
+              onBack={() => setActiveTab('home')}
+            />
+          )}
+        </PhoneModeShell>
       ) : (
         <>
       <TopBar
@@ -1040,7 +1332,8 @@ export default function App() {
           setActiveTab('discover');
           window.setTimeout(() => document.getElementById('discover-search')?.focus(), 60);
         }}
-        onEnterTvMode={() => setTvMode(true)}
+        onEnterTvMode={() => setDeviceModePersisted('tv')}
+        onEnterPhoneMode={() => setDeviceModePersisted('phone')}
       />
 
       <main className="flex-1 w-full max-w-[1380px] mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8">
@@ -1345,7 +1638,10 @@ export default function App() {
             >
               Watch Journal
             </button>
-            <button type="button" onClick={() => setTvMode(true)} className="min-h-[40px] hover:text-cyan-300">
+            <button type="button" onClick={() => setDeviceModePersisted('phone')} className="min-h-[40px] hover:text-cyan-300">
+              Phone Mode
+            </button>
+            <button type="button" onClick={() => setDeviceModePersisted('tv')} className="min-h-[40px] hover:text-cyan-300">
               TV Mode
             </button>
             <button type="button" onClick={() => setShowBackupModal(true)} className="min-h-[40px] hover:text-cyan-300">
@@ -1372,8 +1668,41 @@ export default function App() {
         />
       )}
 
+      {/* Quick Search Bottom Sheet (Phone Mode) */}
+      {phoneMode && (
+        <PhoneSearchSheet
+          open={showMobileSearch}
+          catalog={unifiedCatalog}
+          itemStates={activeItemStates}
+          onClose={() => setShowMobileSearch(false)}
+          onOpenItem={handleOpenItem}
+        />
+      )}
+
       {/* Modals & Fullscreen Player */}
-      {selectedItem && (
+      {selectedItem && phoneMode && (
+        <PhoneTitleDetailSheet
+          item={selectedItem}
+          detailsLoading={detailsLoading}
+          state={activeItemStates[selectedItem.id]}
+          otherProfiles={otherProfiles}
+          onClose={() => setSelectedItem(null)}
+          onPlay={handlePlayItem}
+          onUpsertState={(item, patch) => upsertItemState(item, patch)}
+          onRemoveState={handleRemoveItemState}
+          onFilterByCredit={(credit) => {
+            setFilters({ ...DEFAULT_DISCOVER_FILTERS, creditQuery: credit });
+            setActiveTab('discover');
+          }}
+          onCopyToProfile={(targetPid, item) => {
+            upsertItemState(item, { status: 'watchlist' }, targetPid);
+            const name = store.profiles.find((p) => p.id === targetPid)?.name || 'profile';
+            notify(`Copied "${item.title}" to ${name}`);
+          }}
+        />
+      )}
+
+      {selectedItem && !phoneMode && (
         <TitleDetailModal
           item={selectedItem}
           detailsLoading={detailsLoading}
@@ -1475,7 +1804,43 @@ export default function App() {
         />
       )}
 
-      {playingSession && (!tvMode || playerKind === 'full') && (
+      {playingSession && phoneMode && playerKind !== 'full' && (
+        <MobilePlayer
+          item={playingSession.item}
+          initialSeason={playingSession.season}
+          initialEpisode={playingSession.episode}
+          itemState={activeItemStates[playingSession.item.id]}
+          sourceSettings={activeSourceSettings}
+          onClose={() => {
+            setPlayingSession(null);
+            setPlayerKind('remote');
+          }}
+          onOpenFullControls={() => setPlayerKind('full')}
+          onRecordPlayback={handleRecordPlayback}
+          onMarkEpisodeComplete={(item, s, e) => {
+            const existing = activeItemStates[item.id];
+            const epKey = `${s}-${e}`;
+            upsertItemState(item, {
+              status: item.type === 'movie' ? 'completed' : 'watching',
+              completedAt: item.type === 'movie' ? new Date().toISOString() : existing?.completedAt,
+              watchedEpisodes: { ...(existing?.watchedEpisodes || {}), [epKey]: true },
+              lastSeason: s,
+              lastEpisode: e,
+            });
+            notify(`Marked S${s} E${e} watched`);
+          }}
+          onToggleWatchlist={handleToggleWatchlist}
+          onSaveMoodCheckIn={(item, mood) => {
+            upsertItemState(item, {
+              reactionMood: mood,
+              loved: mood === 'Loved it',
+            });
+            notify(`Saved mood check-in: ${mood}`);
+          }}
+        />
+      )}
+
+      {playingSession && ((!tvMode && !phoneMode) || playerKind === 'full') && (
         <PlayerStage
           item={playingSession.item}
           initialSeason={playingSession.season}
@@ -1557,7 +1922,9 @@ export default function App() {
           activeProfile={activeProfile}
           signedInEmail={user?.email}
           tvMode={tvMode}
-          onToggleTvMode={() => setTvMode((prev) => !prev)}
+          phoneMode={phoneMode}
+          onToggleTvMode={() => setDeviceModePersisted(tvMode ? 'standard' : 'tv')}
+          onTogglePhoneMode={() => setDeviceModePersisted(phoneMode ? 'standard' : 'phone')}
           onClose={() => setShowProfileModal(false)}
           onSwitchProfile={(pid) => setStore((prev) => ({ ...prev, activeProfileId: pid }))}
           onCreateProfile={(data) => {
@@ -1649,8 +2016,11 @@ export default function App() {
         />
       )}
 
+      <OfflineIndicator phoneMode={phoneMode} />
+
       <UndoToast
         entries={undoQueue}
+        phoneMode={phoneMode}
         onUndo={(id) => {
           const hit = undoQueue.find((u) => u.id === id);
           if (hit) hit.restore();
@@ -1661,7 +2031,9 @@ export default function App() {
 
       {toastMsg && undoQueue.length === 0 && (
         <div
-          className="fixed bottom-4 right-4 sm:right-6 z-40 bg-[#162032] border border-[#2B3D5B] rounded-xl px-4 py-2.5 text-sm text-slate-100"
+          className={`fixed left-4 right-4 sm:left-auto sm:right-6 z-40 bg-[#162032] border border-[#2B3D5B] rounded-xl px-4 py-2.5 text-sm text-slate-100 ${
+            phoneMode ? 'bottom-[74px]' : 'bottom-4'
+          }`}
           role="status"
           aria-live="polite"
         >
