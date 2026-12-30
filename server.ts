@@ -1652,10 +1652,10 @@ async function startServer() {
             next();
             return;
           }
-          const patched = result.code.replace(
-            'transport.connect(createHMRHandler(handleMessage));',
-            '/* HMR disabled in middleware preview */'
-          );
+          const patched = result.code
+            .replaceAll('await wsTransport.connect(handlers);', 'return Promise.resolve();')
+            .replaceAll('wsTransport.send(data);', 'return Promise.resolve();')
+            .replaceAll('await wsTransport.disconnect();', 'return Promise.resolve();');
           res.type('application/javascript').send(patched);
         } catch (err) {
           next(err);
