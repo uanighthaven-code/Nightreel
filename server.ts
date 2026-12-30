@@ -1638,11 +1638,30 @@ app.post('/api/catalog/import-list', async (req: Request, res: Response) => {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production' || __filename.endsWith('server.js');
   if (!isProd) {
+    process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
+    if (process.env.DISABLE_HMR === 'true') {
+      app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+        try {
+          const result = await vite.transformRequest('/@vite/client');
+          if (!result?.code) {
+            next();
+            return;
+          }
+          const patched = result.code.replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR disabled in middleware preview */'
+          );
+          res.type('application/javascript').send(patched);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
