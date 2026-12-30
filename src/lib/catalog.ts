@@ -36,17 +36,34 @@ export async function fetchCatalogHealth(): Promise<CatalogHealth> {
   }
 }
 
-export async function fetchDiscoverCatalog(type: 'all' | 'movie' | 'tv' | 'anime' = 'all'): Promise<{
+export async function fetchDiscoverCatalog(
+  type: 'all' | 'movie' | 'tv' | 'anime' = 'all',
+  page = 1
+): Promise<{
   items: MediaItem[];
+  page: number;
+  hasMore: boolean;
   tmdbConfigured: boolean;
 }> {
   try {
-    const res = await fetch(`/api/catalog/discover?type=${encodeURIComponent(type)}`);
-    if (!res.ok) return { items: [], tmdbConfigured: false };
-    const data = (await res.json()) as { items?: MediaItem[]; tmdbConfigured?: boolean };
-    return { items: Array.isArray(data.items) ? data.items : [], tmdbConfigured: Boolean(data.tmdbConfigured) };
+    const res = await fetch(
+      `/api/catalog/discover?type=${encodeURIComponent(type)}&page=${encodeURIComponent(String(page))}`
+    );
+    if (!res.ok) return { items: [], page, hasMore: false, tmdbConfigured: false };
+    const data = (await res.json()) as {
+      items?: MediaItem[];
+      page?: number;
+      hasMore?: boolean;
+      tmdbConfigured?: boolean;
+    };
+    return {
+      items: Array.isArray(data.items) ? data.items : [],
+      page: Number(data.page || page),
+      hasMore: Boolean(data.hasMore),
+      tmdbConfigured: Boolean(data.tmdbConfigured),
+    };
   } catch {
-    return { items: [], tmdbConfigured: false };
+    return { items: [], page, hasMore: false, tmdbConfigured: false };
   }
 }
 

@@ -14,10 +14,16 @@ import {
 import { MediaPoster } from './MediaPoster';
 import { MediaShelf } from './MediaShelf';
 import { MOOD_PRESETS, type DiscoverFilterState, type MoodPresetId } from '../utils/filters';
-import { buildBrowseShelves, type Recommendation } from '../utils/recommendations';
+import {
+  buildBecauseYouWatchedShelves,
+  buildBrowseShelves,
+  buildTop10Charts,
+  buildVibeMicroShelves,
+  type Recommendation,
+} from '../utils/recommendations';
 import { computeEpisodeProgress, formatTimestamp } from '../utils/stats';
 import type { WatchStats } from '../utils/stats';
-import type { MediaItem, NavTab, Profile, ProfileItemState } from '../types';
+import type { MediaItem, MediaType, NavTab, Profile, ProfileItemState } from '../types';
 
 interface HomeViewProps {
   profile: Profile;
@@ -32,6 +38,7 @@ interface HomeViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
   onRefreshForYou: () => void;
   onOpenTonightPick: () => void;
+  onOpenSwipeDeck: () => void;
   onOpenJournal?: () => void;
   onNavigate: (tab: NavTab) => void;
   onBrowseWithFilters: (patch: Partial<DiscoverFilterState>) => void;
@@ -57,6 +64,7 @@ export function HomeView({
   onToggleWatchlist,
   onRefreshForYou,
   onOpenTonightPick,
+  onOpenSwipeDeck,
   onOpenJournal,
   onNavigate,
   onBrowseWithFilters,
@@ -64,6 +72,7 @@ export function HomeView({
 }: HomeViewProps) {
   const [heroIdx, setHeroIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
+  const [top10Type, setTop10Type] = useState<MediaType>('movie');
 
   const heroItems = useMemo(() => {
     const currentYear = new Date().getFullYear();
@@ -176,6 +185,16 @@ export function HomeView({
   };
 
   const shelves = useMemo(() => buildBrowseShelves(catalog), [catalog]);
+  const top10Charts = useMemo(() => buildTop10Charts(catalog), [catalog]);
+  const activeTop10 = useMemo(
+    () => top10Charts.find((c) => c.type === top10Type) || top10Charts[0] || null,
+    [top10Charts, top10Type]
+  );
+  const becauseShelves = useMemo(
+    () => buildBecauseYouWatchedShelves(catalog, itemStates, 2),
+    [catalog, itemStates]
+  );
+  const vibeShelves = useMemo(() => buildVibeMicroShelves(catalog, 4), [catalog]);
 
   const recItems = useMemo(() => recommendations.slice(0, 14).map((r) => r.item), [recommendations]);
   const recReasons = useMemo(() => {
@@ -434,6 +453,13 @@ export function HomeView({
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
+            onClick={onOpenSwipeDeck}
+            className="min-h-[38px] px-3.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-xs font-semibold text-slate-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            Swipe Picks
+          </button>
+          <button
+            type="button"
             onClick={onOpenTonightPick}
             className="min-h-[38px] px-3.5 rounded-lg bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-xs font-medium text-slate-100 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
@@ -600,6 +626,67 @@ export function HomeView({
           }
         />
       )}
+
+      {/* Top 10 Trending Charts by Format */}
+      {activeTop10 && (
+        <MediaShelf
+          title={`Top 10 ${activeTop10.label}`}
+          subtitle="Ranked by popularity, rating, and recent release momentum"
+          items={activeTop10.items}
+          ranked={true}
+          itemStates={itemStates}
+          onOpenItem={onOpenItem}
+          onPlayItem={onPlayItem}
+          onToggleSave={onToggleWatchlist}
+          onSeeAll={() => onBrowseWithFilters({ type: activeTop10.type, sortBy: 'trending' })}
+          headerAction={
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#111827] border border-[#1F2D45]">
+              {top10Charts.map((chart) => (
+                <button
+                  key={chart.type}
+                  type="button"
+                  onClick={() => setTop10Type(chart.type)}
+                  className={`min-h-[30px] px-2.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    activeTop10.type === chart.type
+                      ? 'bg-cyan-400 text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {chart.type === 'movie' ? 'Movies' : chart.type === 'tv' ? 'TV' : 'Anime'}
+                </button>
+              ))}
+            </div>
+          }
+        />
+      )}
+
+      {/* Because You Watched Similarity Rows */}
+      {becauseShelves.map((shelf) => (
+        <MediaShelf
+          key={shelf.id}
+          title={shelf.title}
+          subtitle={shelf.subtitle}
+          items={shelf.items}
+          itemStates={itemStates}
+          onOpenItem={onOpenItem}
+          onPlayItem={onPlayItem}
+          onToggleSave={onToggleWatchlist}
+        />
+      ))}
+
+      {/* Curated Vibe Micro-Shelves */}
+      {vibeShelves.map((shelf) => (
+        <MediaShelf
+          key={shelf.id}
+          title={shelf.title}
+          subtitle={shelf.subtitle}
+          items={shelf.items}
+          itemStates={itemStates}
+          onOpenItem={onOpenItem}
+          onPlayItem={onPlayItem}
+          onToggleSave={onToggleWatchlist}
+        />
+      ))}
 
       {/* Curated Discovery Shelves */}
       {shelves.map((shelf) => (

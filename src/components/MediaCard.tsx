@@ -1,5 +1,6 @@
 import { Bookmark, Check, Play } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
+import { makeStoryHook } from '../utils/recommendations';
 import { computeEpisodeProgress } from '../utils/stats';
 import type { MediaItem, ProfileItemState } from '../types';
 
@@ -7,6 +8,8 @@ interface MediaCardProps {
   item: MediaItem;
   state?: ProfileItemState;
   reason?: string;
+  rank?: number;
+  showHook?: boolean;
   onOpen: (item: MediaItem) => void;
   onPlay?: (item: MediaItem, season?: number, episode?: number) => void;
   onToggleSave?: (item: MediaItem) => void;
@@ -22,6 +25,8 @@ export function MediaCard({
   item,
   state,
   reason,
+  rank,
+  showHook = true,
   onOpen,
   onPlay,
   onToggleSave,
@@ -32,6 +37,7 @@ export function MediaCard({
 
   const isSaved = state?.status === 'watchlist' || state?.status === 'watching';
   const isCompleted = state?.status === 'completed';
+  const hook = showHook && !reason ? makeStoryHook(item.overview, 88) : '';
 
   const statusLabel =
     state?.status === 'watching'
@@ -70,6 +76,16 @@ export function MediaCard({
             imgClassName="group-hover:scale-[1.04]"
           />
         </button>
+
+        {/* Quiet top-left Top 10 rank numeral */}
+        {typeof rank === 'number' && rank > 0 && (
+          <span
+            aria-label={`Rank ${rank}`}
+            className="pointer-events-none absolute top-2 left-2 min-w-[28px] h-7 px-1.5 rounded-lg bg-[#070B14]/85 border border-cyan-400/50 text-cyan-300 font-display font-bold text-sm tabular-nums flex items-center justify-center backdrop-blur-sm"
+          >
+            {rank}
+          </span>
+        )}
 
         {/* Quiet top-right watched check mark only when completed */}
         {isCompleted && (
@@ -159,9 +175,11 @@ export function MediaCard({
             {progress.watched}/{progress.total} eps · {progress.percent}%
           </p>
         )}
-        {reason && (
-          <p className="text-xs text-slate-400 line-clamp-1 leading-snug pt-0.5">{reason}</p>
-        )}
+        {reason ? (
+          <p className="text-xs text-slate-400 line-clamp-2 leading-snug pt-0.5">{reason}</p>
+        ) : hook ? (
+          <p className="text-[11.5px] text-slate-400/90 line-clamp-2 leading-snug pt-0.5">{hook}</p>
+        ) : null}
       </button>
     </article>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -93,9 +93,11 @@ export function ListsView({
 
   const [browsing, setBrowsing] = useState<BrowseSelection | null>(null);
   const [loadingBrowse, setLoadingBrowse] = useState(false);
+  const [browseError, setBrowseError] = useState<string | null>(null);
   const [listQuery, setListQuery] = useState('');
   const [listType, setListType] = useState<MediaType | 'all'>('all');
   const [listSort, setListSort] = useState<ListSort>('rank');
+  const browseSeqRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -143,8 +145,10 @@ export function ListsView({
     );
   };
 
-  const openCuratedBrowse = async (list: CuratedListSummary) => {
+  const openCuratedBrowse = async (list: { id: string; name: string; sourceLabel: string; description?: string }) => {
+    const seq = ++browseSeqRef.current;
     setLoadingBrowse(true);
+    setBrowseError(null);
     setListQuery('');
     setListType('all');
     setListSort('rank');
@@ -159,6 +163,7 @@ export function ListsView({
     });
     try {
       const res = await fetchCuratedListItems(list.id, 40);
+      if (seq !== browseSeqRef.current) return;
       if (res) {
         setBrowsing({
           kind: 'curated',
@@ -170,14 +175,19 @@ export function ListsView({
           items: res.items,
         });
       } else {
-        setStatusNote(`Could not load "${list.name}" right now. Try again shortly.`);
+        const msg = `Could not load "${list.name}" right now. Try again shortly.`;
+        setBrowseError(msg);
+        setStatusNote(msg);
       }
     } finally {
-      setLoadingBrowse(false);
+      if (seq === browseSeqRef.current) setLoadingBrowse(false);
     }
   };
 
   const openImportedBrowse = (list: ImportedList) => {
+    browseSeqRef.current += 1;
+    setLoadingBrowse(false);
+    setBrowseError(null);
     setListQuery('');
     setListType('all');
     setListSort('rank');
@@ -365,7 +375,12 @@ export function ListsView({
           <div className="space-y-2">
             <button
               type="button"
-              onClick={() => setBrowsing(null)}
+              onClick={() => {
+                browseSeqRef.current += 1;
+                setLoadingBrowse(false);
+                setBrowseError(null);
+                setBrowsing(null);
+              }}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-300 hover:text-cyan-200 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -521,6 +536,26 @@ export function ListsView({
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i} className="aspect-[2/3] rounded-xl bg-[#111827] animate-pulse" />
             ))}
+          </div>
+        ) : browseError ? (
+          <div className="p-10 rounded-2xl bg-[#111827] border border-rose-500/40 text-center space-y-3">
+            <p className="text-base font-medium text-rose-200">{browseError}</p>
+            {browsing.kind === 'curated' && browsing.curatedId && (
+              <button
+                type="button"
+                onClick={() =>
+                  void openCuratedBrowse({
+                    id: browsing.curatedId!,
+                    name: browsing.name,
+                    sourceLabel: browsing.sourceLabel,
+                    description: browsing.description,
+                  })
+                }
+                className="min-h-[40px] px-4 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-xs cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
           </div>
         ) : browsedFilteredItems.length === 0 ? (
           <div className="p-10 rounded-2xl bg-[#111827] border border-[#1F2D45] text-center space-y-2">

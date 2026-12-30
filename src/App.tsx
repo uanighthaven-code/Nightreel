@@ -51,6 +51,7 @@ import { PlayerStage } from './components/PlayerStage';
 import { TvPlayer } from './components/TvPlayer';
 import { RemotePlayer } from './components/RemotePlayer';
 import { TonightPickModal } from './components/TonightPickModal';
+import { SwipePickDeck } from './components/SwipePickDeck';
 import { CustomEntryModal } from './components/CustomEntryModal';
 import { ProfileRoomModal } from './components/ProfileRoomModal';
 import { BackupQrModal } from './components/BackupQrModal';
@@ -91,6 +92,9 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
 
   const [catalog, setCatalog] = useState<MediaItem[]>([]);
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [hasMoreCatalog, setHasMoreCatalog] = useState(false);
+  const [loadingMoreCatalog, setLoadingMoreCatalog] = useState(false);
   const [searchResults, setSearchResults] = useState<MediaItem[] | null>(null);
   const [tmdbConfigured, setTmdbConfigured] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -107,6 +111,7 @@ export default function App() {
   const [playingSession, setPlayingSession] = useState<{ item: MediaItem; season: number; episode: number } | null>(null);
   const [playerKind, setPlayerKind] = useState<'remote' | 'multi' | 'full'>('remote');
   const [showTonightPick, setShowTonightPick] = useState(false);
+  const [showSwipeDeck, setShowSwipeDeck] = useState(false);
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
@@ -313,10 +318,12 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     setLoadingCatalog(true);
-    fetchDiscoverCatalog('all')
+    fetchDiscoverCatalog('all', 1)
       .then((res) => {
         if (!alive) return;
         setCatalog(res.items);
+        setCatalogPage(res.page);
+        setHasMoreCatalog(res.hasMore);
         setTmdbConfigured(res.tmdbConfigured);
       })
       .finally(() => alive && setLoadingCatalog(false));
@@ -324,6 +331,31 @@ export default function App() {
       alive = false;
     };
   }, []);
+
+  const handleLoadMoreCatalog = useCallback(async () => {
+    if (loadingMoreCatalog || !hasMoreCatalog) return;
+    setLoadingMoreCatalog(true);
+    try {
+      const nextPage = catalogPage + 1;
+      const res = await fetchDiscoverCatalog('all', nextPage);
+      setCatalog((prev) => {
+        const seen = new Set(prev.map((i) => i.id));
+        const seenTitles = new Set(prev.map((i) => `${i.type}:${i.title.toLowerCase()}`));
+        const additions = res.items.filter((it) => {
+          const tKey = `${it.type}:${it.title.toLowerCase()}`;
+          if (seen.has(it.id) || seenTitles.has(tKey)) return false;
+          seen.add(it.id);
+          seenTitles.add(tKey);
+          return true;
+        });
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+      setCatalogPage(res.page);
+      setHasMoreCatalog(res.hasMore);
+    } finally {
+      setLoadingMoreCatalog(false);
+    }
+  }, [catalogPage, hasMoreCatalog, loadingMoreCatalog]);
 
   // Load release calendar lazily when opening Calendar tab
   useEffect(() => {
@@ -451,6 +483,7 @@ export default function App() {
       const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
         if (selectedItem) setSelectedItem(null);
+        else if (showSwipeDeck) setShowSwipeDeck(false);
         else if (showMobileSearch) setShowMobileSearch(false);
         else if (showMobileMore) setShowMobileMore(false);
         else if (showTonightPick) setShowTonightPick(false);
@@ -479,7 +512,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [playingSession, tvMode, phoneMode, selectedItem, showMobileSearch, showMobileMore, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showImportListModal, showTvSearch, setDeviceModePersisted]);
+  }, [playingSession, tvMode, phoneMode, selectedItem, showSwipeDeck, showMobileSearch, showMobileMore, showTonightPick, showAddCustom, showProfileModal, showBackupModal, showImportListModal, showTvSearch, setDeviceModePersisted]);
 
   const anyOverlayOpen = Boolean(
     showStartupPrompt ||
@@ -488,6 +521,7 @@ export default function App() {
     showMobileMore ||
     playingSession ||
     selectedItem ||
+    showSwipeDeck ||
     showTonightPick ||
     showAddCustom ||
     showProfileModal ||
@@ -506,6 +540,7 @@ export default function App() {
         setPlayingSession(null);
         setPlayerKind('remote');
       } else if (selectedItem) setSelectedItem(null);
+      else if (showSwipeDeck) setShowSwipeDeck(false);
       else if (showTonightPick) setShowTonightPick(false);
       else if (showAddCustom) setShowAddCustom(false);
       else if (showProfileModal) setShowProfileModal(false);
@@ -722,7 +757,8 @@ export default function App() {
   const handlePlayItem = (item: MediaItem, season = 1, episode = 1) => {
     setSelectedItem(null);
     setShowTonightPick(false);
-    setPlayerKind(tvMode ? 'remote' : 'full');
+    setShowSwipeDeck(false);
+    setPlayerKind(tvMode || phoneMode ? 'remote' : 'full');
     setPlayingSession({ item, season, episode });
   };
 
@@ -1088,6 +1124,7 @@ export default function App() {
           onToggleWatchlist={handleToggleWatchlist}
           onOpenSearch={() => setShowTvSearch(true)}
           onOpenTonightPick={() => setShowTonightPick(true)}
+          onOpenSwipeDeck={() => setShowSwipeDeck(true)}
           onOpenProfiles={() => setShowProfileModal(true)}
           onExitTvMode={() => setDeviceModePersisted('standard')}
         />
@@ -1149,6 +1186,7 @@ export default function App() {
               onToggleWatchlist={handleToggleWatchlist}
               onRefreshForYou={() => setRecSeed((s) => s + 1)}
               onOpenTonightPick={() => setShowTonightPick(true)}
+              onOpenSwipeDeck={() => setShowSwipeDeck(true)}
               onNavigate={(tab) => {
                 if (tab === 'recap') setRecapSection('overview');
                 setActiveTab(tab);
@@ -1168,11 +1206,15 @@ export default function App() {
               itemStates={activeItemStates}
               loading={loadingCatalog}
               searching={searching}
+              hasMoreCatalog={hasMoreCatalog}
+              loadingMoreCatalog={loadingMoreCatalog}
+              onLoadMoreCatalog={handleLoadMoreCatalog}
               onUpdateFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
               onResetFilters={() => setFilters(DEFAULT_DISCOVER_FILTERS)}
               onOpenItem={handleOpenItem}
               onOpenAddCustom={() => setShowAddCustom(true)}
               onOpenTonightPick={() => setShowTonightPick(true)}
+              onOpenSwipeDeck={() => setShowSwipeDeck(true)}
             />
           )}
 
@@ -1378,6 +1420,7 @@ export default function App() {
             onToggleWatchlist={handleToggleWatchlist}
             onRefreshForYou={() => setRecSeed((s) => s + 1)}
             onOpenTonightPick={() => setShowTonightPick(true)}
+            onOpenSwipeDeck={() => setShowSwipeDeck(true)}
             onOpenJournal={() => {
               setRecapSection('journal');
               setActiveTab('recap');
@@ -1406,6 +1449,9 @@ export default function App() {
             loading={loadingCatalog}
             searching={searching}
             tmdbConfigured={tmdbConfigured}
+            hasMoreCatalog={hasMoreCatalog}
+            loadingMoreCatalog={loadingMoreCatalog}
+            onLoadMoreCatalog={handleLoadMoreCatalog}
             onUpdateFilters={(patch) => setFilters((prev) => ({ ...prev, ...patch }))}
             onResetFilters={() => setFilters(DEFAULT_DISCOVER_FILTERS)}
             onOpenItem={handleOpenItem}
@@ -1413,6 +1459,7 @@ export default function App() {
             onToggleWatchlist={handleToggleWatchlist}
             onOpenAddCustom={() => setShowAddCustom(true)}
             onOpenTonightPick={() => setShowTonightPick(true)}
+            onOpenSwipeDeck={() => setShowSwipeDeck(true)}
           />
         )}
 
@@ -1890,6 +1937,55 @@ export default function App() {
               profiles: prev.profiles.map((p) => (p.id === activeProfile.id ? next : p)),
             }));
             void syncProfile(next, false).catch(() => {});
+          }}
+        />
+      )}
+
+      {showSwipeDeck && (
+        <SwipePickDeck
+          catalog={unifiedCatalog}
+          itemStates={activeItemStates}
+          hasMoreCatalog={hasMoreCatalog}
+          loadingMore={loadingMoreCatalog}
+          onLoadMore={handleLoadMoreCatalog}
+          onClose={() => setShowSwipeDeck(false)}
+          onPlay={(item) => handlePlayItem(item, 1, 1)}
+          onOpenDetails={(item) => {
+            setShowSwipeDeck(false);
+            void handleOpenItem(item);
+          }}
+          onSave={(item) => {
+            upsertItemState(item, { status: 'watchlist', priority: 'normal' });
+            notify(`Saved "${item.title}" to Watchlist`);
+          }}
+          onPass={(item) => {
+            upsertItemState(item, { status: 'dismissed' });
+          }}
+          onUndoLast={(item, _action, prevState) => {
+            if (!activeProfile || !activeRoom) return;
+            const pid = activeProfile.id;
+            const rid = activeRoom.id;
+            if (prevState) {
+              setStore((prev) => ({
+                ...prev,
+                itemsByProfile: {
+                  ...prev.itemsByProfile,
+                  [pid]: { ...(prev.itemsByProfile[pid] || {}), [item.id]: prevState },
+                },
+              }));
+              void syncProfileItem(rid, pid, prevState, false).catch(() => {});
+            } else {
+              setStore((prev) => {
+                const nextMap = { ...(prev.itemsByProfile[pid] || {}) };
+                delete nextMap[item.id];
+                return {
+                  ...prev,
+                  itemsByProfile: { ...prev.itemsByProfile, [pid]: nextMap },
+                };
+              });
+              void syncDeleteProfileItem(rid, pid, item.id).catch(() => {});
+            }
+            notify(`Undid swipe on "${item.title}"`);
           }}
         />
       )}

@@ -84,6 +84,12 @@ export function PlayerStage({
   );
   const [syncRemainingSec, setSyncRemainingSec] = useState<number | null>(null);
 
+  useEffect(() => {
+    setBookmarkInput(
+      formatTimestamp(itemState?.episodeNotes?.[`${season}-${episode}`]?.timestampSec)
+    );
+  }, [item.id, season, episode, itemState?.episodeNotes]);
+
   const [proxyDraft, setProxyDraft] = useState(sourceSettings.proxyPrefix || '');
   const [customLabel, setCustomLabel] = useState('');
   const [customMovieTpl, setCustomMovieTpl] = useState('');
@@ -227,15 +233,36 @@ export function PlayerStage({
       setCustomError('Enter a name and at least a movie URL pattern.');
       return;
     }
-    if (!isSafeHttpUrl(customMovieTpl.replaceAll('{id}', '123').replaceAll('{tmdb_id}', '123'))) {
-      setCustomError('Pattern must start with https:// or http://');
+    const sampleMovie = customMovieTpl
+      .trim()
+      .replaceAll('{id}', '123')
+      .replaceAll('{tmdb_id}', '123');
+    if (!isSafeHttpUrl(sampleMovie)) {
+      setCustomError('Movie URL pattern must start with https:// or http://');
+      return;
+    }
+    if (customTvTpl.trim()) {
+      const sampleTv = customTvTpl
+        .trim()
+        .replaceAll('{id}', '123')
+        .replaceAll('{tmdb_id}', '123')
+        .replaceAll('{season}', '1')
+        .replaceAll('{episode}', '1');
+      if (!isSafeHttpUrl(sampleTv)) {
+        setCustomError('TV URL pattern must start with https:// or http://');
+        return;
+      }
+    }
+    const nextProxy = proxyDraft.trim();
+    if (nextProxy && !isSafeHttpUrl(nextProxy)) {
+      setCustomError('Proxy prefix URL must start with https:// or http://');
       return;
     }
     setCustomError('');
     const nextId = `custom-src-${Date.now().toString(36)}`;
     onSaveSourceSettings({
       ...sourceSettings,
-      proxyPrefix: proxyDraft.trim(),
+      proxyPrefix: nextProxy,
       customTemplates: [
         ...sourceSettings.customTemplates,
         {
@@ -566,7 +593,13 @@ export function PlayerStage({
                   min={1}
                   max={50}
                   value={season}
-                  onChange={(e) => setSeason(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => {
+                    const next = Math.max(1, Number(e.target.value) || 1);
+                    if (next !== season) {
+                      setSeason(next);
+                      setEpisode(1);
+                    }
+                  }}
                   className="w-16 min-h-[36px] px-2 rounded-md bg-[#111827] border border-[#1F2D45] font-mono text-slate-100"
                 />
                 <label htmlFor="player-episode" className="text-slate-400">E</label>
@@ -675,7 +708,15 @@ export function PlayerStage({
                   />
                   <button
                     type="button"
-                    onClick={() => onSaveSourceSettings({ ...sourceSettings, proxyPrefix: proxyDraft.trim() })}
+                    onClick={() => {
+                      const nextProxy = proxyDraft.trim();
+                      if (nextProxy && !isSafeHttpUrl(nextProxy)) {
+                        setCustomError('Proxy prefix URL must start with https:// or http://');
+                        return;
+                      }
+                      setCustomError('');
+                      onSaveSourceSettings({ ...sourceSettings, proxyPrefix: nextProxy });
+                    }}
                     className="min-h-[38px] px-3 rounded-lg bg-cyan-400 text-slate-950 text-xs font-semibold"
                   >
                     Apply

@@ -67,8 +67,11 @@ export function TvSearchOverlay({
         e.stopPropagation();
         playFocusCue('back', audioCuesEnabled);
         onClose();
-      } else if ((e.key === 'Backspace') && (e.target as HTMLElement)?.tagName !== 'INPUT') {
-        // Backspace outside the text box trims one character like a TV remote delete button
+      } else if (
+        e.key === 'Backspace' &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName || '')
+      ) {
+        // Backspace outside text fields trims one character like a TV remote delete button
         e.preventDefault();
         e.stopPropagation();
         setQuery((prev) => prev.slice(0, -1));

@@ -28,12 +28,12 @@ export function PhoneSearchSheet({
 
   useEffect(() => {
     if (open) {
-      window.setTimeout(() => inputRef.current?.focus(), 120);
-    } else {
-      setQuery('');
-      setResults(null);
-      setSearching(false);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 120);
+      return () => window.clearTimeout(timer);
     }
+    setQuery('');
+    setResults(null);
+    setSearching(false);
   }, [open]);
 
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { Bookmark, Check } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
+import { makeStoryHook } from '../utils/recommendations';
 import type { MediaItem, ProfileItemState } from '../types';
 
 interface PhonePosterCardProps {
@@ -7,11 +8,21 @@ interface PhonePosterCardProps {
   state?: ProfileItemState;
   onOpen: (item: MediaItem) => void;
   subtitle?: string;
+  rank?: number;
+  showHook?: boolean;
 }
 
-export function PhonePosterCard({ item, state, onOpen, subtitle }: PhonePosterCardProps) {
+export function PhonePosterCard({
+  item,
+  state,
+  onOpen,
+  subtitle,
+  rank,
+  showHook = false,
+}: PhonePosterCardProps) {
   const isSaved = state?.status === 'watchlist' || state?.status === 'watching';
   const isCompleted = state?.status === 'completed';
+  const hook = showHook ? makeStoryHook(item.overview, 68) : '';
 
   return (
     <button
@@ -26,6 +37,14 @@ export function PhonePosterCard({ item, state, onOpen, subtitle }: PhonePosterCa
           type={item.type}
           aspectClass="aspect-[2/3]"
         />
+        {typeof rank === 'number' && rank > 0 && (
+          <span
+            aria-label={`Rank ${rank}`}
+            className="absolute top-1.5 left-1.5 min-w-[22px] h-6 px-1 rounded-md bg-[#070B14]/85 border border-cyan-400/50 text-cyan-300 font-display font-bold text-xs tabular-nums flex items-center justify-center backdrop-blur-sm"
+          >
+            {rank}
+          </span>
+        )}
         {(isCompleted || isSaved) && (
           <span
             aria-label={isCompleted ? 'Watched' : 'In Watchlist'}
@@ -55,6 +74,11 @@ export function PhonePosterCard({ item, state, onOpen, subtitle }: PhonePosterCa
             </>
           )}
         </p>
+        {hook && (
+          <p className="text-[10px] text-slate-400/90 leading-snug line-clamp-2">
+            {hook}
+          </p>
+        )}
       </div>
     </button>
   );

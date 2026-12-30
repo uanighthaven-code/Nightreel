@@ -79,11 +79,41 @@ export function matchesMoodPreset(item: MediaItem, moodId: MoodPresetId): boolea
   return genreMatch || textMatch;
 }
 
+export type RuntimeFilter =
+  | 'all'
+  | 'under90'
+  | '90to120'
+  | 'over120'
+  | 'shortEps'
+  | 'longEps';
+
+export const RUNTIME_FILTERS: Array<{ id: RuntimeFilter; label: string; description: string }> = [
+  { id: 'all', label: 'Any length', description: 'Movies and episodes of any duration' },
+  { id: 'under90', label: '< 90m movie', description: 'Tight feature films under 90 minutes' },
+  { id: '90to120', label: '90–120m', description: 'Classic two-hour movie night fit' },
+  { id: 'over120', label: '2h+ epic', description: 'Long-form feature films over two hours' },
+  { id: 'shortEps', label: 'Eps ≤ 30m', description: 'Fast TV and anime episodes' },
+  { id: 'longEps', label: 'Eps 40m+', description: 'Full-hour drama and prestige series' },
+];
+
+export function matchesRuntimeFilter(item: MediaItem, runtimeFilter: RuntimeFilter): boolean {
+  if (!runtimeFilter || runtimeFilter === 'all') return true;
+  const rt = item.runtimeMin || 0;
+  if (rt <= 0) return false;
+  if (runtimeFilter === 'under90') return item.type === 'movie' && rt < 90;
+  if (runtimeFilter === '90to120') return item.type === 'movie' && rt >= 90 && rt <= 120;
+  if (runtimeFilter === 'over120') return item.type === 'movie' && rt > 120;
+  if (runtimeFilter === 'shortEps') return item.type !== 'movie' && rt <= 30;
+  if (runtimeFilter === 'longEps') return item.type !== 'movie' && rt >= 40;
+  return true;
+}
+
 export interface DiscoverFilterState {
   type: MediaType | 'all';
   genre: string;
   era: EraFilter;
   mood: MoodPresetId;
+  runtimeFilter: RuntimeFilter;
   minRating: number;
   hiddenGemsOnly: boolean;
   creditQuery: string;
@@ -96,6 +126,7 @@ export const DEFAULT_DISCOVER_FILTERS: DiscoverFilterState = {
   genre: 'all',
   era: 'all',
   mood: 'all',
+  runtimeFilter: 'all',
   minRating: 0,
   hiddenGemsOnly: false,
   creditQuery: '',
@@ -131,6 +162,9 @@ export function filterCatalog(items: MediaItem[], filters: DiscoverFilterState):
     }
     if (!matchesEra(item.year, filters.era)) return false;
     if (filters.mood && filters.mood !== 'all' && !matchesMoodPreset(item, filters.mood)) return false;
+    if (filters.runtimeFilter && filters.runtimeFilter !== 'all' && !matchesRuntimeFilter(item, filters.runtimeFilter)) {
+      return false;
+    }
     if (filters.minRating > 0 && (item.rating || 0) < filters.minRating) return false;
     if (filters.hiddenGemsOnly && !isHiddenGem(item)) return false;
     if (creditLower) {

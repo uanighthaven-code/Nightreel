@@ -12,13 +12,17 @@ import {
   pickBestSandboxSourceId,
 } from './sources';
 import {
+  buildBecauseYouWatchedShelves,
   buildDoubleFeaturePairings,
   buildRecommendations,
+  buildTop10Charts,
+  buildVibeMicroShelves,
   computeTasteProfile,
   filterTonightPickCandidates,
   findSimilarVibeTitles,
   franchiseKey,
   groupCatalogFranchises,
+  makeStoryHook,
 } from './recommendations';
 import { DEFAULT_DISCOVER_FILTERS, filterCatalog } from './filters';
 import {
@@ -488,3 +492,158 @@ test('lists: multi-list overlap boost, taste profile signals, and backup preserv
   assert.equal(parsed.store?.importedListsByProfile?.['prof-haroun']?.length, 1);
   assert.equal(parsed.store?.importedListsByProfile?.['prof-haroun']?.[0].name, 'Top Sci-Fi');
 });
+
+test('browsing upgrades: story hooks, runtime filters, Top 10 charts, Because You Watched, and vibe shelves', () => {
+  assert.equal(makeStoryHook('No synopsis available yet.'), '');
+  assert.equal(
+    makeStoryHook('A brilliant thief plans one last impossible vault heist in Tokyo. Chaos follows.'),
+    'A brilliant thief plans one last impossible vault heist in Tokyo.'
+  );
+  const longHook = makeStoryHook(
+    'An ambitious engineer stranded on a distant icy colony discovers an ancient signal buried beneath the frozen ocean that alters time itself.',
+    68
+  );
+  assert.ok(longHook.length <= 68);
+  assert.ok(longHook.endsWith('…'));
+
+  const extraCatalog: MediaItem[] = [
+    ...sampleCatalog.map((c) => ({ ...c, posterUrl: `https://example.com/${c.id}.jpg` })),
+    {
+      id: 'm-short',
+      title: 'Tight Heist',
+      type: 'movie',
+      year: 2025,
+      runtimeMin: 84,
+      rating: 7.9,
+      popularity: 95,
+      genres: ['Crime', 'Thriller'],
+      overview: 'A master thief leads a crew into an impossible casino vault heist.',
+      posterUrl: 'https://example.com/m-short.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'm-epic',
+      title: 'Starfall Odyssey',
+      type: 'movie',
+      year: 2026,
+      runtimeMin: 152,
+      rating: 8.6,
+      popularity: 99,
+      genres: ['Sci-Fi', 'Adventure'],
+      overview: 'A starship crew journeys across a dying galaxy to rescue a lost colony.',
+      posterUrl: 'https://example.com/m-epic.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'm-mid-1',
+      title: 'Neon Caper',
+      type: 'movie',
+      year: 2024,
+      runtimeMin: 102,
+      rating: 7.6,
+      popularity: 70,
+      genres: ['Crime', 'Comedy'],
+      overview: 'A clever con artist attempts a high-stakes robbery against a syndicate.',
+      posterUrl: 'https://example.com/m-mid-1.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'm-mid-2',
+      title: 'Shadow Vault',
+      type: 'movie',
+      year: 2023,
+      runtimeMin: 112,
+      rating: 7.8,
+      popularity: 78,
+      genres: ['Crime', 'Action'],
+      overview: 'An undercover spy pulls off a midnight heist to expose a mastermind.',
+      posterUrl: 'https://example.com/m-mid-2.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'm-scifi-2',
+      title: 'Lunar Signal',
+      type: 'movie',
+      year: 2025,
+      runtimeMin: 108,
+      rating: 8.2,
+      popularity: 88,
+      genres: ['Sci-Fi', 'Drama'],
+      overview: 'Two astronauts on Mars uncover a mysterious alien portal beneath the dust.',
+      posterUrl: 'https://example.com/m-scifi-2.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+    {
+      id: 'm-scifi-3',
+      title: 'Orbital Dream',
+      type: 'movie',
+      year: 2022,
+      runtimeMin: 98,
+      rating: 7.7,
+      popularity: 64,
+      genres: ['Sci-Fi', 'Mystery'],
+      overview: 'A lone robot aboard a drifting starship pieces together lost human memories.',
+      posterUrl: 'https://example.com/m-scifi-3.jpg',
+      cast: [],
+      directors: [],
+      triggerWarnings: [],
+      sourceProvider: 'tmdb',
+    },
+  ];
+
+  // Runtime filters
+  const under90 = filterCatalog(extraCatalog, { ...DEFAULT_DISCOVER_FILTERS, runtimeFilter: 'under90' });
+  assert.deepEqual(under90.map((i) => i.id), ['m-short']);
+  const over120 = filterCatalog(extraCatalog, { ...DEFAULT_DISCOVER_FILTERS, runtimeFilter: 'over120' });
+  assert.ok(over120.some((i) => i.id === 'm-epic'));
+  assert.ok(over120.every((i) => i.type === 'movie' && i.runtimeMin > 120));
+  const shortEps = filterCatalog(extraCatalog, { ...DEFAULT_DISCOVER_FILTERS, runtimeFilter: 'shortEps' });
+  assert.ok(shortEps.some((i) => i.id === 'jikan-10'));
+  assert.ok(shortEps.every((i) => i.type !== 'movie' && i.runtimeMin <= 30));
+
+  // Top 10 charts
+  const charts = buildTop10Charts(extraCatalog);
+  const movieChart = charts.find((c) => c.type === 'movie');
+  assert.ok(movieChart);
+  assert.equal(movieChart!.items[0].id, 'm-epic');
+
+  // Because You Watched similarity shelves
+  const states: Record<string, ProfileItemState> = {
+    'tmdb-movie-1': makeState({
+      itemId: 'tmdb-movie-1',
+      title: 'Arrival',
+      type: 'movie',
+      status: 'completed',
+      loved: true,
+      rating: 9,
+      genres: ['Sci-Fi', 'Drama'],
+      year: 2016,
+    }),
+  };
+  const because = buildBecauseYouWatchedShelves(extraCatalog, states, 2);
+  assert.equal(because.length, 1);
+  assert.equal(because[0].title, 'Because you watched Arrival');
+  assert.equal(because[0].items.some((i) => i.id === 'tmdb-movie-1'), false);
+  assert.ok(because[0].items.some((i) => i.id === 'm-scifi-2'));
+
+  // Curated vibe micro-shelves
+  const vibes = buildVibeMicroShelves(extraCatalog, 3);
+  assert.ok(vibes.some((v) => v.id === 'vibe-heist'));
+  assert.ok(vibes.some((v) => v.id === 'vibe-cozy-scifi'));
+});
+

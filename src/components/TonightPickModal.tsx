@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Shuffle, X, Play, BookmarkPlus } from 'lucide-react';
 import { filterTonightPickCandidates } from '../utils/recommendations';
 import { useRemoteFocusTrap } from '../hooks/useRemoteFocusTrap';
@@ -28,6 +28,15 @@ export function TonightPickModal({
   const [picked, setPicked] = useState<MediaItem | null>(null);
   const [emptyMsg, setEmptyMsg] = useState('');
   const modalRef = useRef<HTMLDivElement>(null);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current !== null) {
+        window.clearInterval(spinTimerRef.current);
+      }
+    };
+  }, []);
 
   useRemoteFocusTrap({
     containerRef: modalRef,
@@ -36,6 +45,10 @@ export function TonightPickModal({
   });
 
   const spin = () => {
+    if (spinTimerRef.current !== null) {
+      window.clearInterval(spinTimerRef.current);
+      spinTimerRef.current = null;
+    }
     const candidates = filterTonightPickCandidates(catalog, itemStates, {
       mood,
       maxRuntimeMin: maxRuntime,
@@ -43,6 +56,7 @@ export function TonightPickModal({
       unwatchedOnly,
     });
     if (candidates.length === 0) {
+      setSpinning(false);
       setPicked(null);
       setEmptyMsg('No titles match those filters. Try clearing the mood or widening max runtime.');
       return;
@@ -51,12 +65,15 @@ export function TonightPickModal({
     setSpinning(true);
     let step = 0;
     const totalSteps = 8;
-    const interval = window.setInterval(() => {
+    spinTimerRef.current = window.setInterval(() => {
       const next = candidates[Math.floor(Math.random() * candidates.length)];
       setPicked(next);
       step += 1;
       if (step >= totalSteps) {
-        window.clearInterval(interval);
+        if (spinTimerRef.current !== null) {
+          window.clearInterval(spinTimerRef.current);
+          spinTimerRef.current = null;
+        }
         setSpinning(false);
       }
     }, 90);

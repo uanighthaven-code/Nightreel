@@ -3,8 +3,14 @@ import { Bookmark, Check, Play, RefreshCw, Shuffle } from 'lucide-react';
 import { MediaPoster } from './MediaPoster';
 import { PhonePosterCard } from './PhonePosterCard';
 import { MOOD_PRESETS, type MoodPresetId } from '../utils/filters';
-import type { Recommendation } from '../utils/recommendations';
-import type { MediaItem, NavTab, Profile, ProfileItemState } from '../types';
+import {
+  buildBecauseYouWatchedShelves,
+  buildTop10Charts,
+  buildVibeMicroShelves,
+  makeStoryHook,
+  type Recommendation,
+} from '../utils/recommendations';
+import type { MediaItem, MediaType, NavTab, Profile, ProfileItemState } from '../types';
 
 interface PhoneHomeViewProps {
   profile: Profile;
@@ -18,6 +24,7 @@ interface PhoneHomeViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
   onRefreshForYou: () => void;
   onOpenTonightPick: () => void;
+  onOpenSwipeDeck: () => void;
   onNavigate: (tab: NavTab) => void;
   onBrowseMood: (mood: MoodPresetId) => void;
 }
@@ -34,10 +41,12 @@ export function PhoneHomeView({
   onToggleWatchlist,
   onRefreshForYou,
   onOpenTonightPick,
+  onOpenSwipeDeck,
   onNavigate,
   onBrowseMood,
 }: PhoneHomeViewProps) {
   const [heroIdx, setHeroIdx] = useState(0);
+  const [top10Type, setTop10Type] = useState<MediaType>('movie');
 
   const heroPool = useMemo(() => {
     const recItems = recommendations.map((r) => r.item).filter((it) => Boolean(it.posterUrl));
@@ -59,6 +68,17 @@ export function PhoneHomeView({
     const pickedIds = new Set(pickedGrid.map((x) => x.id));
     return catalog.filter((c) => !pickedIds.has(c.id)).slice(0, 12);
   }, [catalog, pickedGrid]);
+
+  const top10Charts = useMemo(() => buildTop10Charts(catalog), [catalog]);
+  const activeTop10 = useMemo(
+    () => top10Charts.find((c) => c.type === top10Type) || top10Charts[0] || null,
+    [top10Charts, top10Type]
+  );
+  const becauseShelves = useMemo(
+    () => buildBecauseYouWatchedShelves(catalog, itemStates, 1),
+    [catalog, itemStates]
+  );
+  const vibeShelves = useMemo(() => buildVibeMicroShelves(catalog, 3).slice(0, 2), [catalog]);
 
   const lp = profile.lastPlayed;
 
@@ -98,6 +118,11 @@ export function PhoneHomeView({
               <h1 className="font-display text-2xl font-bold text-white leading-tight line-clamp-2">
                 {hero.title}
               </h1>
+              {makeStoryHook(hero.overview, 96) && (
+                <p className="text-xs text-slate-200/90 line-clamp-2 leading-snug">
+                  {makeStoryHook(hero.overview, 96)}
+                </p>
+              )}
             </div>
           </button>
 
@@ -172,18 +197,27 @@ export function PhoneHomeView({
         </button>
       )}
 
-      {/* Quick Mood Row */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
+      {/* Quick Mood Row & Swipe Deck Trigger */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-white">Browse by mood</h2>
-          <button
-            type="button"
-            onClick={onOpenTonightPick}
-            className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-cyan-300 flex items-center gap-1 cursor-pointer"
-          >
-            <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
-            Pick for me
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenSwipeDeck}
+              className="min-h-[36px] px-3 rounded-lg bg-cyan-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer"
+            >
+              Swipe Picks
+            </button>
+            <button
+              type="button"
+              onClick={onOpenTonightPick}
+              aria-label="Tonight's Pick"
+              className="min-h-[36px] w-[36px] rounded-lg bg-[#111827] border border-[#1F2D45] text-cyan-300 flex items-center justify-center cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
           {MOOD_PRESETS.map((m) => (
@@ -199,7 +233,7 @@ export function PhoneHomeView({
         </div>
       </section>
 
-      {/* Picked for You — Compact 3-Column Poster Grid */}
+      {/* Picked for You — Compact 3-Column Poster Grid with story hooks */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-lg font-semibold text-white">Picked for {profile.name}</h2>
@@ -227,12 +261,92 @@ export function PhoneHomeView({
                 key={item.id}
                 item={item}
                 state={itemStates[item.id]}
+                showHook={true}
                 onOpen={onOpenItem}
               />
             ))}
           </div>
         )}
       </section>
+
+      {/* Top 10 Trending Format Chart */}
+      {activeTop10 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold text-white">Top 10 {activeTop10.label}</h2>
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#111827] border border-[#1F2D45]">
+              {top10Charts.map((c) => (
+                <button
+                  key={c.type}
+                  type="button"
+                  onClick={() => setTop10Type(c.type)}
+                  className={`min-h-[30px] px-2 rounded-md text-[11px] font-medium cursor-pointer ${
+                    activeTop10.type === c.type
+                      ? 'bg-cyan-400 text-slate-950 font-bold'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {c.type === 'movie' ? 'Movies' : c.type === 'tv' ? 'TV' : 'Anime'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            {activeTop10.items.map((item, idx) => (
+              <div key={item.id} className="w-[116px] shrink-0">
+                <PhonePosterCard
+                  item={item}
+                  state={itemStates[item.id]}
+                  rank={idx + 1}
+                  showHook={true}
+                  onOpen={onOpenItem}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Because You Watched Row */}
+      {becauseShelves.map((shelf) => (
+        <section key={shelf.id} className="space-y-2.5">
+          <h2 className="font-display text-base font-semibold text-white leading-tight">{shelf.title}</h2>
+          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            {shelf.items.slice(0, 9).map((item) => (
+              <div key={item.id} className="w-[112px] shrink-0">
+                <PhonePosterCard
+                  item={item}
+                  state={itemStates[item.id]}
+                  showHook={true}
+                  onOpen={onOpenItem}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      {/* Curated Vibe Shelves */}
+      {vibeShelves.map((shelf) => (
+        <section key={shelf.id} className="space-y-2.5">
+          <div className="space-y-0.5">
+            <h2 className="font-display text-base font-semibold text-white leading-tight">{shelf.title}</h2>
+            <p className="text-[11px] text-slate-400">{shelf.subtitle}</p>
+          </div>
+          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+            {shelf.items.slice(0, 9).map((item) => (
+              <div key={item.id} className="w-[112px] shrink-0">
+                <PhonePosterCard
+                  item={item}
+                  state={itemStates[item.id]}
+                  showHook={true}
+                  onOpen={onOpenItem}
+                />
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
 
       {/* Trending Now — Compact 3-Column Poster Grid */}
       {trendingGrid.length > 0 && (
@@ -253,6 +367,7 @@ export function PhoneHomeView({
                 key={item.id}
                 item={item}
                 state={itemStates[item.id]}
+                showHook={true}
                 onOpen={onOpenItem}
               />
             ))}

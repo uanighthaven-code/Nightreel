@@ -273,7 +273,12 @@ export function MobilePlayer({
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => setSeason((s) => Math.max(1, s - 1))}
+                  onClick={() => {
+                    if (season > 1) {
+                      setSeason(season - 1);
+                      setEpisode(1);
+                    }
+                  }}
                   className="min-h-[42px] rounded-xl bg-[#111827] border border-[#1F2D45] text-xs font-medium text-slate-200 cursor-pointer"
                 >
                   S{Math.max(1, season - 1)}
@@ -283,7 +288,10 @@ export function MobilePlayer({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSeason((s) => s + 1)}
+                  onClick={() => {
+                    setSeason(season + 1);
+                    setEpisode(1);
+                  }}
                   className="min-h-[42px] rounded-xl bg-[#111827] border border-[#1F2D45] text-xs font-medium text-slate-200 cursor-pointer"
                 >
                   S{season + 1}

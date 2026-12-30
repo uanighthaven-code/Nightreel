@@ -93,6 +93,15 @@ export function TitleDetailModal({
   }, [item.id, state?.notes]);
 
   useEffect(() => {
+    setSelectedSeason(state?.lastSeason || 1);
+    setEpNoteKey(null);
+    setEpNoteText('');
+    setEpTimeText('');
+    // Only reset when switching to a different title so editing notes/progress stays stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id]);
+
+  useEffect(() => {
     if (otherProfiles.length > 0 && !otherProfiles.some((p) => p.id === copyTargetId)) {
       setCopyTargetId(otherProfiles[0].id);
     }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -75,6 +75,12 @@ export function WatchlistView({
   const [newColName, setNewColName] = useState('');
   const [copyTargetId, setCopyTargetId] = useState(otherProfiles[0]?.id || '');
   const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
+
+  useEffect(() => {
+    if (otherProfiles.length > 0 && !otherProfiles.some((p) => p.id === copyTargetId)) {
+      setCopyTargetId(otherProfiles[0].id);
+    }
+  }, [otherProfiles, copyTargetId]);
 
   const allItems = Object.values(itemStates);
   const allVibes = Array.from(new Set(allItems.flatMap((i) => i.vibeTags || []))).sort();

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Copy, Play, RefreshCw, Shuffle, Users } from 'lucide-react';
 import { compareProfiles } from '../utils/stats';
 import { MediaPoster } from './MediaPoster';
@@ -28,6 +28,10 @@ export function CompareView({
   const others = allProfiles.filter((p) => p.id !== activeProfile.id);
   const [otherId, setOtherId] = useState(others[0]?.id || '');
   const [pickedState, setPickedState] = useState<{ state: ProfileItemState; source: string } | null>(null);
+
+  useEffect(() => {
+    setPickedState(null);
+  }, [activeProfile.id]);
 
   const targetProfile = others.find((p) => p.id === otherId) || others[0];
 

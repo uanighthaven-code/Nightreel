@@ -117,7 +117,13 @@ export function ProfileRoomModal({
               <Lock className="w-4 h-4" aria-hidden="true" />
               Enter 4-digit PIN for {pinChallengeProfile.name}
             </div>
-            <div className="flex gap-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitPin();
+              }}
+              className="flex gap-2"
+            >
               <input
                 type="password"
                 inputMode="numeric"
@@ -128,8 +134,7 @@ export function ProfileRoomModal({
                 className="w-32 min-h-[42px] px-3 rounded-lg bg-[#0A0F1A] border border-[#1F2D45] font-mono text-lg text-white text-center tracking-widest"
               />
               <button
-                type="button"
-                onClick={submitPin}
+                type="submit"
                 className="min-h-[42px] px-4 rounded-lg bg-cyan-400 text-slate-950 font-semibold text-sm"
               >
                 Unlock
@@ -141,7 +146,7 @@ export function ProfileRoomModal({
               >
                 Cancel
               </button>
-            </div>
+            </form>
             {pinError && <p className="text-xs text-rose-400">{pinError}</p>}
           </div>
         )}
@@ -274,20 +279,29 @@ export function ProfileRoomModal({
         <section className="space-y-3 border-t border-[#1F2D45] pt-5">
           <h3 className="text-xs font-medium text-slate-400">Active profile settings ({activeProfile.name})</h3>
           <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              aria-label="Rename active profile"
-              value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] text-xs text-slate-100"
-            />
-            <button
-              type="button"
-              onClick={() => renameDraft.trim() && onUpdateProfile(activeProfile.id, { name: renameDraft.trim() })}
-              className="min-h-[40px] px-3 rounded-lg bg-[#162032] border border-[#1F2D45] text-xs text-slate-100 hover:border-cyan-400"
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (renameDraft.trim()) {
+                  onUpdateProfile(activeProfile.id, { name: renameDraft.trim() });
+                }
+              }}
+              className="flex gap-2"
             >
-              Rename
-            </button>
+              <input
+                type="text"
+                aria-label="Rename active profile"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                className="min-h-[40px] px-3 rounded-lg bg-[#111827] border border-[#1F2D45] text-xs text-slate-100"
+              />
+              <button
+                type="submit"
+                className="min-h-[40px] px-3 rounded-lg bg-[#162032] border border-[#1F2D45] text-xs text-slate-100 hover:border-cyan-400"
+              >
+                Rename
+              </button>
+            </form>
             <button
               type="button"
               onClick={() => onUpdateProfile(activeProfile.id, { audioCuesEnabled: !activeProfile.audioCuesEnabled })}

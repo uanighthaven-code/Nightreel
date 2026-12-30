@@ -14,8 +14,12 @@ import {
 import { MediaCard } from './MediaCard';
 import { MediaPoster } from './MediaPoster';
 import { MediaShelf } from './MediaShelf';
-import { MOOD_PRESETS, type DiscoverFilterState } from '../utils/filters';
-import { buildBrowseShelves, groupCatalogFranchises } from '../utils/recommendations';
+import { MOOD_PRESETS, RUNTIME_FILTERS, type DiscoverFilterState } from '../utils/filters';
+import {
+  buildBrowseShelves,
+  buildVibeMicroShelves,
+  groupCatalogFranchises,
+} from '../utils/recommendations';
 import type { EraFilter, MediaItem, MediaType, ProfileItemState } from '../types';
 
 type DiscoverLayout = 'grid' | 'shelves' | 'franchises';
@@ -28,6 +32,9 @@ interface DiscoverViewProps {
   loading: boolean;
   searching: boolean;
   tmdbConfigured: boolean;
+  hasMoreCatalog?: boolean;
+  loadingMoreCatalog?: boolean;
+  onLoadMoreCatalog?: () => void;
   onUpdateFilters: (patch: Partial<DiscoverFilterState>) => void;
   onResetFilters: () => void;
   onOpenItem: (item: MediaItem) => void;
@@ -35,6 +42,7 @@ interface DiscoverViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
   onOpenAddCustom: () => void;
   onOpenTonightPick: () => void;
+  onOpenSwipeDeck: () => void;
 }
 
 const TYPE_TABS: Array<{ id: MediaType | 'all'; label: string }> = [
@@ -61,6 +69,9 @@ export function DiscoverView({
   loading,
   searching,
   tmdbConfigured,
+  hasMoreCatalog = false,
+  loadingMoreCatalog = false,
+  onLoadMoreCatalog,
   onUpdateFilters,
   onResetFilters,
   onOpenItem,
@@ -68,17 +79,22 @@ export function DiscoverView({
   onToggleWatchlist,
   onOpenAddCustom,
   onOpenTonightPick,
+  onOpenSwipeDeck,
 }: DiscoverViewProps) {
   const [layout, setLayout] = useState<DiscoverLayout>('grid');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const franchiseGroups = useMemo(() => groupCatalogFranchises(items), [items]);
-  const shelves = useMemo(() => buildBrowseShelves(items), [items]);
+  const shelves = useMemo(
+    () => [...buildBrowseShelves(items), ...buildVibeMicroShelves(items, 4)],
+    [items]
+  );
 
   const activeFilterCount =
     (filters.genre !== 'all' ? 1 : 0) +
     (filters.era !== 'all' ? 1 : 0) +
     (filters.mood !== 'all' ? 1 : 0) +
+    (filters.runtimeFilter !== 'all' ? 1 : 0) +
     (filters.minRating > 0 ? 1 : 0) +
     (filters.hiddenGemsOnly ? 1 : 0) +
     (filters.creditQuery.trim() ? 1 : 0) +
@@ -105,7 +121,14 @@ export function DiscoverView({
             Live catalog from {tmdbConfigured ? 'TMDB, TVMaze & Jikan' : 'TVMaze & Apple iTunes'} — filter by mood, genre, era, or saga.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenSwipeDeck}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            Swipe Picks
+          </button>
           <button
             type="button"
             onClick={onOpenTonightPick}
@@ -117,7 +140,7 @@ export function DiscoverView({
           <button
             type="button"
             onClick={onOpenAddCustom}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-cyan-400 text-slate-950 font-semibold text-sm hover:bg-cyan-300 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#111827] border border-[#1F2D45] hover:border-cyan-400/70 text-slate-100 font-medium text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             Add custom
@@ -266,6 +289,29 @@ export function DiscoverView({
                 }`}
               >
                 {m.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Row 2b: Runtime & Episode-Length Quick Filters */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <span className="text-xs font-medium text-slate-400 shrink-0 pr-1">Length</span>
+          {RUNTIME_FILTERS.map((rf) => {
+            const active = filters.runtimeFilter === rf.id;
+            return (
+              <button
+                key={rf.id}
+                type="button"
+                onClick={() => onUpdateFilters({ runtimeFilter: active && rf.id !== 'all' ? 'all' : rf.id })}
+                title={rf.description}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-emerald-400/20 border-emerald-400/80 text-emerald-200 font-semibold'
+                    : 'bg-[#111827] border-[#1F2D45] text-slate-300 hover:border-emerald-400/50 hover:text-white'
+                }`}
+              >
+                {rf.label}
               </button>
             );
           })}
@@ -534,6 +580,18 @@ export function DiscoverView({
               />
             ))}
           </div>
+          {hasMoreCatalog && onLoadMoreCatalog && !filters.searchQuery.trim() && (
+            <div className="flex justify-center pt-6">
+              <button
+                type="button"
+                disabled={loadingMoreCatalog}
+                onClick={onLoadMoreCatalog}
+                className="min-h-[46px] px-8 rounded-xl bg-[#111827] hover:bg-[#162032] border border-[#2A3B59] hover:border-cyan-400/70 text-sm font-semibold text-white cursor-pointer disabled:opacity-60"
+              >
+                {loadingMoreCatalog ? 'Loading more titles…' : 'Load more titles'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

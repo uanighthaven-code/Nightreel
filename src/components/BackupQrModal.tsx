@@ -50,7 +50,7 @@ export function BackupQrModal({
     a.href = url;
     a.download = `nightreel-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -67,17 +67,20 @@ export function BackupQrModal({
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
+      setImportStatus('');
       window.setTimeout(() => setCopied(false), 1800);
-      await onPublishCloudSnapshot(`${activeProfile.name}'s Watchlist`, activeItems);
     } catch {
       setCopied(false);
+      setImportStatus('Clipboard blocked on this browser — use the QR code or download JSON instead.');
     }
+    await onPublishCloudSnapshot(`${activeProfile.name}'s Watchlist`, activeItems);
   };
 
   return (

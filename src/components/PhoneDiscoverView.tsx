@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Gem, Search, Shuffle, SlidersHorizontal, X, Plus } from 'lucide-react';
 import { BottomSheet } from './BottomSheet';
 import { PhonePosterCard } from './PhonePosterCard';
-import { MOOD_PRESETS, type DiscoverFilterState } from '../utils/filters';
+import { MOOD_PRESETS, RUNTIME_FILTERS, type DiscoverFilterState } from '../utils/filters';
 import type { EraFilter, MediaItem, MediaType, ProfileItemState } from '../types';
 
 interface PhoneDiscoverViewProps {
@@ -12,11 +12,15 @@ interface PhoneDiscoverViewProps {
   itemStates: Record<string, ProfileItemState>;
   loading: boolean;
   searching: boolean;
+  hasMoreCatalog?: boolean;
+  loadingMoreCatalog?: boolean;
+  onLoadMoreCatalog?: () => void;
   onUpdateFilters: (patch: Partial<DiscoverFilterState>) => void;
   onResetFilters: () => void;
   onOpenItem: (item: MediaItem) => void;
   onOpenAddCustom: () => void;
   onOpenTonightPick: () => void;
+  onOpenSwipeDeck: () => void;
 }
 
 const TYPE_TABS: Array<{ id: MediaType | 'all'; label: string }> = [
@@ -42,11 +46,15 @@ export function PhoneDiscoverView({
   itemStates,
   loading,
   searching,
+  hasMoreCatalog = false,
+  loadingMoreCatalog = false,
+  onLoadMoreCatalog,
   onUpdateFilters,
   onResetFilters,
   onOpenItem,
   onOpenAddCustom,
   onOpenTonightPick,
+  onOpenSwipeDeck,
 }: PhoneDiscoverViewProps) {
   const [showFilters, setShowFilters] = useState(false);
 
@@ -55,6 +63,7 @@ export function PhoneDiscoverView({
     if (filters.type !== 'all') count++;
     if (filters.genre !== 'all') count++;
     if (filters.mood !== 'all') count++;
+    if (filters.runtimeFilter !== 'all') count++;
     if (filters.era !== 'all') count++;
     if (filters.minRating > 0) count++;
     if (filters.hiddenGemsOnly) count++;
@@ -130,6 +139,13 @@ export function PhoneDiscoverView({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={onOpenSwipeDeck}
+            className="min-h-[38px] px-2.5 rounded-lg bg-cyan-400 text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
+          >
+            Swipe
+          </button>
+          <button
+            type="button"
             onClick={onOpenTonightPick}
             aria-label="Tonight pick randomizer"
             className="w-9 h-9 rounded-lg bg-[#111827] border border-[#1F2D45] text-cyan-300 flex items-center justify-center cursor-pointer"
@@ -184,15 +200,28 @@ export function PhoneDiscoverView({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-2.5">
-          {items.map((item) => (
-            <PhonePosterCard
-              key={item.id}
-              item={item}
-              state={itemStates[item.id]}
-              onOpen={onOpenItem}
-            />
-          ))}
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2.5">
+            {items.map((item) => (
+              <PhonePosterCard
+                key={item.id}
+                item={item}
+                state={itemStates[item.id]}
+                showHook={true}
+                onOpen={onOpenItem}
+              />
+            ))}
+          </div>
+          {hasMoreCatalog && onLoadMoreCatalog && !filters.searchQuery.trim() && (
+            <button
+              type="button"
+              disabled={loadingMoreCatalog}
+              onClick={onLoadMoreCatalog}
+              className="w-full min-h-[48px] rounded-xl bg-[#111827] border border-[#2A3B59] text-sm font-semibold text-white cursor-pointer disabled:opacity-60"
+            >
+              {loadingMoreCatalog ? 'Loading more titles…' : 'Load more titles'}
+            </button>
+          )}
         </div>
       )}
 
@@ -270,6 +299,31 @@ export function PhoneDiscoverView({
                   }`}
                 >
                   {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Runtime / Episode Length */}
+          <div className="space-y-2">
+            <span className="text-xs font-medium text-slate-400">Length</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {RUNTIME_FILTERS.map((rf) => (
+                <button
+                  key={rf.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateFilters({
+                      runtimeFilter: filters.runtimeFilter === rf.id && rf.id !== 'all' ? 'all' : rf.id,
+                    })
+                  }
+                  className={`min-h-[40px] px-2 rounded-xl border text-[11px] font-medium cursor-pointer ${
+                    filters.runtimeFilter === rf.id
+                      ? 'bg-emerald-400/20 border-emerald-400 text-emerald-200 font-semibold'
+                      : 'bg-[#111827] border-[#1F2D45] text-slate-300'
+                  }`}
+                >
+                  {rf.label}
                 </button>
               ))}
             </div>

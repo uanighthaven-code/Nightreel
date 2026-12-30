@@ -9,6 +9,8 @@ interface MediaShelfProps {
   items: MediaItem[];
   reasonsById?: Record<string, string>;
   itemStates: Record<string, ProfileItemState>;
+  ranked?: boolean;
+  showHooks?: boolean;
   onOpenItem: (item: MediaItem) => void;
   onPlayItem?: (item: MediaItem, season?: number, episode?: number) => void;
   onToggleSave?: (item: MediaItem) => void;
@@ -22,6 +24,8 @@ export function MediaShelf({
   items,
   reasonsById,
   itemStates,
+  ranked = false,
+  showHooks = true,
   onOpenItem,
   onPlayItem,
   onToggleSave,
@@ -86,7 +90,7 @@ export function MediaShelf({
         ref={scrollerRef}
         className="flex gap-4 sm:gap-5 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth no-scrollbar"
       >
-        {items.map((item) => (
+        {items.map((item, idx) => (
           <div
             key={item.id}
             className="w-[152px] sm:w-[172px] lg:w-[186px] shrink-0 snap-start"
@@ -95,6 +99,8 @@ export function MediaShelf({
               item={item}
               state={itemStates[item.id]}
               reason={reasonsById?.[item.id]}
+              rank={ranked ? idx + 1 : undefined}
+              showHook={showHooks}
               onOpen={onOpenItem}
               onPlay={onPlayItem}
               onToggleSave={onToggleSave}

@@ -209,7 +209,7 @@ export function PhoneTitleDetailSheet({
             <a
               href={safeTrailerUrl}
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="min-h-[44px] px-3 rounded-xl border bg-[#111827] border-[#1F2D45] text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5"
             >
               <ExternalLink className="w-4 h-4" aria-hidden="true" />
@@ -231,6 +231,19 @@ export function PhoneTitleDetailSheet({
             </button>
           )}
         </div>
+        {safeTrailerUrl && state && (
+          <button
+            type="button"
+            onClick={() => {
+              onRemoveState(item.id, item.title);
+              onClose();
+            }}
+            className="w-full min-h-[42px] px-3 rounded-xl border bg-[#111827] border-[#1F2D45] text-xs font-semibold text-rose-300 hover:border-rose-400/60 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" aria-hidden="true" />
+            Remove from list
+          </button>
+        )}
 
         {/* Overview */}
         {item.overview && (

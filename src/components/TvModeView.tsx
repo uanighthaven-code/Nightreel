@@ -17,7 +17,8 @@ import {
 import { buildTvRows, stepTvFocus, type TvCategory, type TvFocusState } from '../utils/tvMode';
 import { computeEpisodeProgress } from '../utils/stats';
 import { playFocusCue } from '../utils/audioCues';
-import type { Recommendation } from '../utils/recommendations';
+import { makeStoryHook, type Recommendation } from '../utils/recommendations';
+import { isSafeHttpUrl } from '../utils/sources';
 import type { MediaItem, Profile, ProfileItemState } from '../types';
 
 interface TvModeViewProps {
@@ -31,6 +32,7 @@ interface TvModeViewProps {
   onToggleWatchlist: (item: MediaItem) => void;
   onOpenSearch: () => void;
   onOpenTonightPick: () => void;
+  onOpenSwipeDeck: () => void;
   onOpenProfiles: () => void;
   onExitTvMode: () => void;
 }
@@ -61,6 +63,7 @@ interface TvPosterTileProps {
   state?: ProfileItemState;
   focused: boolean;
   showProgress?: boolean;
+  rank?: number;
   onHover: () => void;
   onSelect: () => void;
 }
@@ -70,6 +73,7 @@ const TvPosterTile = memo(function TvPosterTile({
   state,
   focused,
   showProgress,
+  rank,
   onHover,
   onSelect,
 }: TvPosterTileProps) {
@@ -85,7 +89,7 @@ const TvPosterTile = memo(function TvPosterTile({
       onFocus={onHover}
       onClick={onSelect}
       style={{ width: `${TILE_WIDTH}px` }}
-      aria-label={`${item.title} (${item.year})`}
+      aria-label={`${typeof rank === 'number' ? `#${rank} ` : ''}${item.title} (${item.year})`}
       className={`tv-tile shrink-0 text-left rounded-xl overflow-hidden bg-[#111827] border-2 focus:outline-none ${
         focused
           ? 'tv-tile-focused border-cyan-400 shadow-[0_0_0_3px_rgba(34,211,238,0.28)]'
@@ -106,6 +110,14 @@ const TvPosterTile = memo(function TvPosterTile({
           <div className="w-full h-full flex items-center justify-center p-3 text-center text-xs text-slate-400 font-display">
             {item.title}
           </div>
+        )}
+        {typeof rank === 'number' && rank > 0 && (
+          <span
+            aria-hidden="true"
+            className="absolute top-2 left-2 min-w-[28px] h-7 px-1.5 rounded-lg bg-[#070B14]/88 border border-cyan-400/60 text-cyan-300 font-display font-bold text-sm tabular-nums flex items-center justify-center"
+          >
+            {rank}
+          </span>
         )}
         {state?.status === 'completed' && (
           <span
@@ -145,6 +157,7 @@ export function TvModeView({
   onToggleWatchlist,
   onOpenSearch,
   onOpenTonightPick,
+  onOpenSwipeDeck,
   onOpenProfiles,
   onExitTvMode,
 }: TvModeViewProps) {
@@ -663,31 +676,45 @@ export function TvModeView({
 
       {/* Main Content Stage (overscan-safe padding) */}
       <div className="relative z-10 h-full pl-[96px] sm:pl-[108px] pr-6 sm:pr-12 pt-7 sm:pt-9 flex flex-col">
-        {/* Top-Right Visible Search Trigger */}
-        <button
-          type="button"
-          onMouseEnter={() => setZone('top')}
-          onClick={() => {
-            playFocusCue('select', audioOn);
-            onOpenSearch();
-          }}
-          aria-label="Search titles"
-          className={`absolute top-6 right-6 sm:right-12 z-20 min-h-[46px] px-5 rounded-full border text-sm font-semibold flex items-center gap-2.5 backdrop-blur-sm cursor-pointer transition-transform focus:outline-none ${
-            zone === 'top'
-              ? 'bg-cyan-400 border-white text-slate-950 ring-[3px] ring-white scale-[1.05]'
-              : 'bg-[#0D1322]/85 border-[#2A3B59] text-slate-100 hover:border-cyan-400 hover:text-cyan-200'
-          }`}
-        >
-          <Search className="w-4 h-4" aria-hidden="true" />
-          <span>Search</span>
-          <span
-            className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded ${
-              zone === 'top' ? 'bg-slate-950/15 text-slate-950' : 'bg-white/10 text-slate-300'
+        {/* Top-Right Search & Swipe Deck Triggers */}
+        <div className="absolute top-6 right-6 sm:right-12 z-20 flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              playFocusCue('select', audioOn);
+              onOpenSwipeDeck();
+            }}
+            aria-label="Open Swipe Picks deck"
+            className="min-h-[46px] px-4 rounded-full border border-cyan-400/45 bg-cyan-400/15 hover:bg-cyan-400 text-cyan-200 hover:text-slate-950 text-sm font-semibold flex items-center gap-2 backdrop-blur-sm cursor-pointer transition-colors focus:outline-none"
+          >
+            <Shuffle className="w-4 h-4" aria-hidden="true" />
+            <span>Swipe Picks</span>
+          </button>
+          <button
+            type="button"
+            onMouseEnter={() => setZone('top')}
+            onClick={() => {
+              playFocusCue('select', audioOn);
+              onOpenSearch();
+            }}
+            aria-label="Search titles"
+            className={`min-h-[46px] px-5 rounded-full border text-sm font-semibold flex items-center gap-2.5 backdrop-blur-sm cursor-pointer transition-transform focus:outline-none ${
+              zone === 'top'
+                ? 'bg-cyan-400 border-white text-slate-950 ring-[3px] ring-white scale-[1.05]'
+                : 'bg-[#0D1322]/85 border-[#2A3B59] text-slate-100 hover:border-cyan-400 hover:text-cyan-200'
             }`}
           >
-            /
-          </span>
-        </button>
+            <Search className="w-4 h-4" aria-hidden="true" />
+            <span>Search</span>
+            <span
+              className={`hidden sm:inline font-mono text-[11px] px-1.5 py-0.5 rounded ${
+                zone === 'top' ? 'bg-slate-950/15 text-slate-950' : 'bg-white/10 text-slate-300'
+              }`}
+            >
+              /
+            </span>
+          </button>
+        </div>
 
         {/* Top Live Spotlight Billboard */}
         <section className="shrink-0 h-[40vh] min-h-[250px] max-h-[340px] flex flex-col justify-end pb-5 max-w-2xl">
@@ -711,7 +738,12 @@ export function TvModeView({
 
               {featuredItem.overview && (
                 <p className="text-sm sm:text-[15px] text-slate-300 line-clamp-2 leading-relaxed max-w-xl">
-                  {featuredItem.overview}
+                  {makeStoryHook(featuredItem.overview, 145) || featuredItem.overview}
+                </p>
+              )}
+              {featuredItem.trailerUrl && isSafeHttpUrl(featuredItem.trailerUrl) && (
+                <p className="text-xs text-cyan-300/90 font-medium">
+                  Trailer available in Details
                 </p>
               )}
 
@@ -842,6 +874,7 @@ export function TvModeView({
                             state={itemStates[item.id]}
                             focused={isTileFocused}
                             showProgress={row.showProgress}
+                            rank={row.ranked ? cIdx + 1 : undefined}
                             onHover={() => {
                               setZone('grid');
                               setFocus((prev) =>

@@ -184,6 +184,7 @@ export function RemotePlayer({
   );
 
   const resolved = useMemo(() => {
+    if (!activeSource) return { url: '', warning: 'No playback server available.' };
     const base = buildSourceUrl(activeSource, item, season, episode, sourceSettings.proxyPrefix);
     if (!base.url || activeSource.id !== 'vidprime') return base;
     const sep = base.url.includes('?') ? '&' : '?';
@@ -284,7 +285,7 @@ export function RemotePlayer({
       flashHud('Paused', 'pause');
       setControlsVisible(true);
       if (currentTimeRef.current > 5) {
-        onRecordPlayback(item, season, episode, activeSourceId, Math.floor(currentTimeRef.current));
+        onRecordPlayback(item, season, episode, activeSource?.id || activeSourceId, Math.floor(currentTimeRef.current));
         lastSavedTimeRef.current = currentTimeRef.current;
       }
     } else {
@@ -294,7 +295,7 @@ export function RemotePlayer({
       scheduleHide();
     }
     playFocusCue('select', profile.audioCuesEnabled);
-  }, [sendCommand, flashHud, onRecordPlayback, item, season, episode, activeSourceId, scheduleHide, profile.audioCuesEnabled]);
+  }, [sendCommand, flashHud, onRecordPlayback, item, season, episode, activeSource?.id, activeSourceId, scheduleHide, profile.audioCuesEnabled]);
 
   const handleSeekBy = useCallback(
     (deltaSec: number, accelerated = false) => {
@@ -494,8 +495,17 @@ export function RemotePlayer({
 
   // Listen for live VidPrime player events
   useEffect(() => {
+    const ALLOWED_PLAYER_HOSTS = ['vidprime.top', 'cinesrc.st', 'vidsrc.pm'];
+    const isTrustedPlayerOrigin = (origin: string) => {
+      try {
+        const host = new URL(origin).hostname.toLowerCase();
+        return ALLOWED_PLAYER_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+      } catch {
+        return false;
+      }
+    };
     const onMessage = (e: MessageEvent) => {
-      if (!e.origin.includes('vidprime')) return;
+      if (!isTrustedPlayerOrigin(e.origin)) return;
       const data = e.data;
       if (!data || data.source !== 'vidprime-player') return;
 
@@ -509,6 +519,7 @@ export function RemotePlayer({
         setCurrentTime(data.currentTime);
       }
 
+      const resolvedSourceId = activeSource?.id || activeSourceId;
       if (data.event === 'playerstatus') {
         if (typeof data.paused === 'boolean') setIsPlaying(!data.paused);
       } else if (data.event === 'play') {
@@ -516,7 +527,7 @@ export function RemotePlayer({
       } else if (data.event === 'pause') {
         setIsPlaying(false);
         if (typeof data.currentTime === 'number' && data.currentTime > 5) {
-          onRecordPlayback(item, season, episode, activeSourceId, Math.floor(data.currentTime));
+          onRecordPlayback(item, season, episode, resolvedSourceId, Math.floor(data.currentTime));
           lastSavedTimeRef.current = data.currentTime;
         }
       } else if (data.event === 'timeupdate') {
@@ -525,7 +536,7 @@ export function RemotePlayer({
           data.currentTime > 10 &&
           Math.abs(data.currentTime - lastSavedTimeRef.current) >= 25
         ) {
-          onRecordPlayback(item, season, episode, activeSourceId, Math.floor(data.currentTime));
+          onRecordPlayback(item, season, episode, resolvedSourceId, Math.floor(data.currentTime));
           lastSavedTimeRef.current = data.currentTime;
         }
       } else if (data.event === 'ended') {
@@ -535,7 +546,7 @@ export function RemotePlayer({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [item, season, episode, activeSourceId, onRecordPlayback, handleFinishEpisode]);
+  }, [item, season, episode, activeSource?.id, activeSourceId, onRecordPlayback, handleFinishEpisode]);
 
   // Reset state on episode/reload change & poll status once iframe boots
   useEffect(() => {
@@ -1151,7 +1162,7 @@ export function RemotePlayer({
               }`}
             >
               <Server className="w-3.5 h-3.5" aria-hidden="true" />
-              {activeSource.label}
+              {activeSource?.label || 'Server'}
             </button>
 
             <button
@@ -1264,7 +1275,7 @@ export function RemotePlayer({
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               {sandboxSources.map((src, idx) => {
-                const selected = src.id === activeSource.id;
+                const selected = src.id === activeSource?.id;
                 return (
                   <button
                     key={src.id}

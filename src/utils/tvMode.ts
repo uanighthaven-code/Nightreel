@@ -1,5 +1,10 @@
 import type { MediaItem, MediaType, ProfileItemState } from '../types';
-import type { Recommendation } from './recommendations';
+import {
+  buildBecauseYouWatchedShelves,
+  buildTop10Charts,
+  buildVibeMicroShelves,
+  type Recommendation,
+} from './recommendations';
 
 export type TvCategory = 'home' | 'movie' | 'tv' | 'anime' | 'watchlist' | 'upnext';
 
@@ -8,6 +13,7 @@ export interface TvRow {
   title: string;
   items: MediaItem[];
   showProgress?: boolean;
+  ranked?: boolean;
 }
 
 export interface TvFocusState {
@@ -91,6 +97,16 @@ export function buildTvRows(
     const filtered = byType(category);
     const label = category === 'movie' ? 'Movies' : category === 'tv' ? 'TV Shows' : 'Anime';
     if (filtered.length > 0) {
+      const top10 = buildTop10Charts(filtered).find((c) => c.type === category);
+      if (top10 && top10.items.length >= 3) {
+        rows.push({
+          id: `${category}-top10`,
+          title: `Top 10 ${label}`,
+          items: top10.items,
+          ranked: true,
+          showProgress: category !== 'movie',
+        });
+      }
       rows.push({ id: `${category}-trending`, title: `Trending ${label}`, items: filtered.slice(0, 18), showProgress: category !== 'movie' });
       const topRated = [...filtered].sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 18);
       if (topRated.length > 1) {
@@ -99,6 +115,10 @@ export function buildTvRows(
       const newest = [...filtered].sort((a, b) => (b.year || 0) - (a.year || 0)).slice(0, 18);
       if (newest.length > 1) {
         rows.push({ id: `${category}-new`, title: `New & Recent ${label}`, items: newest, showProgress: category !== 'movie' });
+      }
+      const vibes = buildVibeMicroShelves(filtered, 3).slice(0, 2);
+      for (const vibe of vibes) {
+        rows.push({ id: `${category}-${vibe.id}`, title: vibe.title, items: vibe.items, showProgress: category !== 'movie' });
       }
     }
     return rows;
@@ -112,6 +132,20 @@ export function buildTvRows(
   if (recItems.length > 0) {
     rows.push({ id: 'foryou', title: 'Picked For You', items: recItems, showProgress: true });
   }
+  const top10Charts = buildTop10Charts(catalog);
+  for (const chart of top10Charts) {
+    rows.push({
+      id: `top10-${chart.type}`,
+      title: `Top 10 ${chart.label}`,
+      items: chart.items,
+      ranked: true,
+      showProgress: chart.type !== 'movie',
+    });
+  }
+  const becauseShelves = buildBecauseYouWatchedShelves(catalog, itemStates, 2);
+  for (const shelf of becauseShelves) {
+    rows.push({ id: shelf.id, title: shelf.title, items: shelf.items, showProgress: true });
+  }
   const movies = byType('movie').slice(0, 18);
   if (movies.length > 0) {
     rows.push({ id: 'movies', title: 'Trending Movies', items: movies });
@@ -123,6 +157,10 @@ export function buildTvRows(
   const anime = byType('anime').slice(0, 18);
   if (anime.length > 0) {
     rows.push({ id: 'anime', title: 'Popular Anime', items: anime, showProgress: true });
+  }
+  const vibeShelves = buildVibeMicroShelves(catalog, 4).slice(0, 3);
+  for (const vibe of vibeShelves) {
+    rows.push({ id: vibe.id, title: vibe.title, items: vibe.items, showProgress: true });
   }
   if (watchlistItems.length > 0) {
     rows.push({ id: 'watchlist', title: 'Saved in Watchlist', items: watchlistItems, showProgress: true });

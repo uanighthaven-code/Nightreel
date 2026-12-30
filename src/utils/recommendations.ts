@@ -614,3 +614,217 @@ export function groupCatalogFranchises(catalog: MediaItem[]): FranchiseGroup[] {
     .sort((a, b) => b.items.length - a.items.length || a.label.localeCompare(b.label));
 }
 
+const BOILERPLATE_OVERVIEWS = /^(no synopsis available yet|feature film from the live|custom entry saved)/i;
+
+/**
+ * Extracts a crisp, readable 1-sentence story pitch suitable for media cards
+ * without truncating mid-word or surfacing generic placeholder copy.
+ */
+export function makeStoryHook(overview?: string | null, maxLen = 96): string {
+  const cleaned = (overview || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || BOILERPLATE_OVERVIEWS.test(cleaned)) return '';
+  // Take first sentence if it reads cleanly and isn't overly short
+  const sentenceMatch = cleaned.match(/^(.{24,}?[.!?])(\s|$)/);
+  const candidate = sentenceMatch ? sentenceMatch[1].trim() : cleaned;
+  if (candidate.length <= maxLen) return candidate;
+  const slice = candidate.slice(0, maxLen - 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const trimmed = lastSpace > Math.floor(maxLen * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${trimmed.replace(/[,;:\s-]+$/, '')}…`;
+}
+
+export interface Top10Chart {
+  type: MediaType;
+  label: string;
+  items: MediaItem[];
+}
+
+export function buildTop10Charts(catalog: MediaItem[]): Top10Chart[] {
+  const scoreRank = (item: MediaItem) => {
+    const pop = Math.min(120, item.popularity ?? 50);
+    const rating = item.rating || 6.5;
+    const recentBoost = item.year >= new Date().getFullYear() - 2 ? 12 : 0;
+    return pop * 0.65 + rating * 8.5 + recentBoost;
+  };
+
+  const makeChart = (type: MediaType, label: string): Top10Chart => {
+    const seen = new Set<string>();
+    const ranked = catalog
+      .filter((c) => c.type === type && Boolean(c.posterUrl || c.backdropUrl))
+      .sort((a, b) => scoreRank(b) - scoreRank(a))
+      .filter((c) => {
+        const key = franchiseKey(c.title) || c.id;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 10);
+    return { type, label, items: ranked };
+  };
+
+  return [
+    makeChart('movie', 'Movies'),
+    makeChart('tv', 'TV Shows'),
+    makeChart('anime', 'Anime'),
+  ].filter((chart) => chart.items.length >= 3);
+}
+
+export function buildBecauseYouWatchedShelves(
+  catalog: MediaItem[],
+  itemStates: Record<string, ProfileItemState>,
+  maxShelves = 2
+): BrowseShelf[] {
+  const anchors = Object.values(itemStates)
+    .filter(
+      (s) =>
+        s.status === 'completed' ||
+        s.status === 'watching' ||
+        s.loved ||
+        (typeof s.rating === 'number' && s.rating >= 7)
+    )
+    .sort((a, b) => {
+      const score = (x: ProfileItemState) =>
+        (x.loved ? 10 : 0) +
+        (typeof x.rating === 'number' ? x.rating : 5) +
+        (x.status === 'watching' ? 2.5 : x.status === 'completed' ? 1.5 : 0);
+      const diff = score(b) - score(a);
+      return diff !== 0 ? diff : b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+  const shelves: BrowseShelf[] = [];
+  const usedAnchorFks = new Set<string>();
+
+  for (const anchor of anchors) {
+    if (shelves.length >= maxShelves) break;
+    const anchorFk = franchiseKey(anchor.title);
+    if (!anchorFk || usedAnchorFks.has(anchorFk)) continue;
+    const anchorGenres = new Set((anchor.genres || []).map((g) => g.toLowerCase()));
+    if (anchorGenres.size === 0) continue;
+
+    const scored = catalog
+      .filter((item) => {
+        if (item.id === anchor.itemId) return false;
+        if (franchiseKey(item.title) === anchorFk) return false;
+        const st = itemStates[item.id];
+        if (st?.status === 'completed' || st?.status === 'dismissed') return false;
+        return true;
+      })
+      .map((item) => {
+        const sharedGenres = (item.genres || []).filter((g) => anchorGenres.has(g.toLowerCase()));
+        if (sharedGenres.length === 0) return { item, score: 0 };
+        let score = sharedGenres.length * 3.0 + (item.rating || 6.5) * 0.45;
+        if (item.type === anchor.type) score += 1.4;
+        if (anchor.year && item.year && Math.abs(item.year - anchor.year) <= 10) score += 0.8;
+        return { item, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    const seenFk = new Set<string>();
+    const items: MediaItem[] = [];
+    for (const entry of scored) {
+      const fk = franchiseKey(entry.item.title);
+      if (seenFk.has(fk)) continue;
+      seenFk.add(fk);
+      items.push(entry.item);
+      if (items.length >= 12) break;
+    }
+
+    if (items.length >= 4) {
+      usedAnchorFks.add(anchorFk);
+      shelves.push({
+        id: `because-${anchor.itemId}`,
+        title: `Because you watched ${anchor.title}`,
+        subtitle: `Similar ${(anchor.genres || []).slice(0, 2).join(' & ')} energy`,
+        items,
+      });
+    }
+  }
+
+  return shelves;
+}
+
+interface VibeShelfDef {
+  id: string;
+  title: string;
+  subtitle: string;
+  pattern: RegExp;
+  genres?: string[];
+  typeOnly?: MediaType;
+}
+
+const VIBE_SHELF_DEFS: VibeShelfDef[] = [
+  {
+    id: 'vibe-heist',
+    title: 'Heists, capers & clever schemes',
+    subtitle: 'Sharp con artists, impossible jobs, and double-crosses',
+    pattern: /\b(heist|robbery|theft|thief|con artist|caper|vault|crew|mastermind|scam|steal|swindle|casino|spy|espionage|covert|undercover|syndicate)\b/i,
+    genres: ['crime'],
+  },
+  {
+    id: 'vibe-timeloop',
+    title: 'Time loops & mind-benders',
+    subtitle: 'Twisty timelines, paradoxes, and reality-warping puzzles',
+    pattern: /\b(time|loop|memory|memories|dream|simulation|reality|parallel|multiverse|dimension|paradox|amnesia|mind|consciousness|quantum|secret|mystery|puzzle|twist)\b/i,
+  },
+  {
+    id: 'vibe-cozy-scifi',
+    title: 'Wonder & sci-fi worlds',
+    subtitle: 'Inventive futures, strange frontiers, and cosmic journeys',
+    pattern: /\b(space|planet|galaxy|starship|alien|robot|android|future|colony|mars|orbit|voyage|sci-fi|portal|cyber)\b/i,
+    genres: ['sci-fi', 'sci-fi & fantasy'],
+  },
+  {
+    id: 'vibe-late-night',
+    title: 'Late-night thrillers',
+    subtitle: 'Tense mysteries, dangerous secrets, and edge-of-seat twists',
+    pattern: /\b(murder|killer|detective|investigat|stalker|missing|disappear|kidnap|conspiracy|assassin|thriller|noir|suspect|hunt|haunt|curse)\b/i,
+    genres: ['thriller', 'mystery', 'horror'],
+  },
+  {
+    id: 'vibe-comfort',
+    title: 'Comfort & feel-good laughs',
+    subtitle: 'Easy, warm watches when you want to unwind without stress',
+    pattern: /\b(friend|family|funny|comedy|laugh|warm|heart|love|wedding|school|neighbor|bakery|music|dream|adventure|kind|charm)\b/i,
+    genres: ['comedy', 'family', 'romance'],
+  },
+  {
+    id: 'vibe-survival',
+    title: 'Survival & high stakes',
+    subtitle: 'Against-the-odds escapes, wilderness perils, and tough choices',
+    pattern: /\b(survive|survival|apocalypse|outbreak|island|stranded|escape|trap|wilderness|disaster|war|battle|zombie|infected|rescue)\b/i,
+  },
+];
+
+export function buildVibeMicroShelves(catalog: MediaItem[], minItems = 4): BrowseShelf[] {
+  const shelves: BrowseShelf[] = [];
+  for (const def of VIBE_SHELF_DEFS) {
+    const matches = catalog.filter((item) => {
+      if (def.typeOnly && item.type !== def.typeOnly) return false;
+      const hay = `${item.title} ${item.overview}`;
+      const kwHit = def.pattern.test(hay);
+      const genreHit = def.genres
+        ? item.genres.some((g) => def.genres!.includes(g.toLowerCase()))
+        : false;
+      return kwHit || (def.id !== 'vibe-timeloop' && genreHit);
+    });
+    const deduped: MediaItem[] = [];
+    const seen = new Set<string>();
+    for (const m of matches.sort((a, b) => (b.rating || 0) - (a.rating || 0))) {
+      const key = franchiseKey(m.title) || m.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(m);
+      if (deduped.length >= 12) break;
+    }
+    if (deduped.length >= minItems) {
+      shelves.push({
+        id: def.id,
+        title: def.title,
+        subtitle: def.subtitle,
+        items: deduped,
+      });
+    }
+  }
+  return shelves;
+}

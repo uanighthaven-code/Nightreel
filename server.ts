@@ -146,13 +146,14 @@ function mapTmdbItem(item: NonNullable<TmdbListResult['results']>[number], fallb
   };
 }
 
-async function discoverTmdb(type: string): Promise<MediaItem[]> {
+async function discoverTmdb(type: string, page = 1): Promise<MediaItem[]> {
   if (!TMDB_KEY) return [];
+  const safePage = Math.max(1, Math.min(8, page));
   if (type === 'all') {
     const [movies, tv, anime] = await Promise.all([
-      discoverTmdb('movie'),
-      discoverTmdb('tv'),
-      discoverTmdb('anime'),
+      discoverTmdb('movie', safePage),
+      discoverTmdb('tv', safePage),
+      discoverTmdb('anime', safePage),
     ]);
     const buckets = [movies, tv, anime].filter((b) => b.length > 0);
     const merged: MediaItem[] = [];
@@ -171,17 +172,21 @@ async function discoverTmdb(type: string): Promise<MediaItem[]> {
   const paths =
     type === 'movie'
       ? [
-          '/trending/movie/week',
-          '/movie/top_rated',
+          `/trending/movie/week?page=${safePage}`,
+          `/movie/now_playing?page=${safePage}`,
+          `/movie/popular?page=${safePage}`,
+          `/movie/top_rated?page=${safePage}`,
         ]
       : type === 'tv'
       ? [
-          '/trending/tv/week',
-          '/tv/top_rated',
+          `/trending/tv/week?page=${safePage}`,
+          `/tv/on_the_air?page=${safePage}`,
+          `/tv/popular?page=${safePage}`,
+          `/tv/top_rated?page=${safePage}`,
         ]
       : [
-          '/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc',
-          '/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=250',
+          `/discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&page=${safePage}`,
+          `/discover/tv?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=250&page=${safePage}`,
         ];
   const pages = await Promise.all(
     paths.map((pathUrl) => {
@@ -204,7 +209,7 @@ async function discoverTmdb(type: string): Promise<MediaItem[]> {
       out.push(mapped);
     }
   }
-  return out.slice(0, 40);
+  return out.slice(0, 60);
 }
 
 // ---------------------------------------------------------------------------
@@ -393,14 +398,12 @@ function mapItunesRssMovie(entry: ItunesRssEntry, rankIndex: number): MediaItem 
   };
 }
 
-async function discoverTvMaze(): Promise<{ tv: MediaItem[]; anime: MediaItem[] }> {
-  const pages = await Promise.all([
-    fetchJson<TvMazeShow[]>('https://api.tvmaze.com/shows?page=0'),
-    fetchJson<TvMazeShow[]>('https://api.tvmaze.com/shows?page=1'),
-    fetchJson<TvMazeShow[]>('https://api.tvmaze.com/shows?page=2'),
-    fetchJson<TvMazeShow[]>('https://api.tvmaze.com/shows?page=3'),
-    fetchJson<TvMazeShow[]>('https://api.tvmaze.com/shows?page=4'),
-  ]);
+async function discoverTvMaze(page = 1): Promise<{ tv: MediaItem[]; anime: MediaItem[] }> {
+  const start = Math.max(0, (page - 1) * 3);
+  const pageIndices = [start, start + 1, start + 2];
+  const pages = await Promise.all(
+    pageIndices.map((idx) => fetchJson<TvMazeShow[]>(`https://api.tvmaze.com/shows?page=${idx}`))
+  );
   const all = pages.flatMap((p) => (Array.isArray(p) ? p : []));
   const seen = new Set<number>();
   const unique = all.filter((s) => {
@@ -409,10 +412,11 @@ async function discoverTvMaze(): Promise<{ tv: MediaItem[]; anime: MediaItem[] }
     return true;
   });
 
+  const minWeight = page === 1 ? 65 : 35;
   const tv = unique
-    .filter((s) => s.weight && s.weight > 75 && s.image?.medium && !(s.genres || []).includes('Anime'))
+    .filter((s) => (s.weight ?? 0) >= minWeight && s.image?.medium && !(s.genres || []).includes('Anime'))
     .sort((a, b) => (b.rating?.average || 0) - (a.rating?.average || 0))
-    .slice(0, 24)
+    .slice(0, 30)
     .map(mapTvMazeShow);
 
   const anime = unique
@@ -424,13 +428,28 @@ async function discoverTvMaze(): Promise<{ tv: MediaItem[]; anime: MediaItem[] }
   return { tv, anime };
 }
 
-async function discoverJikan(): Promise<MediaItem[]> {
-  const data = await fetchJson<{ data?: JikanAnime[] }>('https://api.jikan.moe/v4/top/anime?limit=16&filter=bypopularity', 3000);
+async function discoverJikan(page = 1): Promise<MediaItem[]> {
+  const safePage = Math.max(1, Math.min(8, page));
+  const data = await fetchJson<{ data?: JikanAnime[] }>(
+    `https://api.jikan.moe/v4/top/anime?page=${safePage}&limit=20&filter=bypopularity`,
+    3500
+  );
   if (Array.isArray(data?.data) && data.data.length > 0) {
     return data.data.map(mapJikanAnime);
   }
   return [];
 }
+
+const ITUNES_DISCOVER_TERMS_BY_PAGE: Record<number, string[]> = {
+  1: ['thriller', 'sci-fi'],
+  2: ['heist', 'mystery', 'animation'],
+  3: ['comedy', 'horror', 'adventure'],
+  4: ['classic', 'drama', 'action'],
+  5: ['fantasy', 'crime', 'romance'],
+  6: ['documentary', 'space', 'war'],
+  7: ['superhero', 'noir', 'family'],
+  8: ['indie', 'music', 'survival'],
+};
 
 async function discoverItunesTopMovies(): Promise<MediaItem[]> {
   const cacheKey = 'itunes:topmovies';
@@ -438,7 +457,7 @@ async function discoverItunesTopMovies(): Promise<MediaItem[]> {
   if (cached) return cached;
 
   const rss = await fetchJson<{ feed?: { entry?: ItunesRssEntry[] } }>(
-    'https://itunes.apple.com/us/rss/topmovies/limit=25/json',
+    'https://itunes.apple.com/us/rss/topmovies/limit=40/json',
     5500
   );
   const entries = Array.isArray(rss?.feed?.entry) ? rss.feed.entry : [];
@@ -451,10 +470,10 @@ async function discoverItunesTopMovies(): Promise<MediaItem[]> {
   return mapped;
 }
 
-async function discoverItunesMovies(term = 'matrix'): Promise<MediaItem[]> {
+async function discoverItunesMovies(term = 'matrix', limit = 8): Promise<MediaItem[]> {
   const data = await fetchJson<{ results?: ItunesMovie[] }>(
-    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=US&media=movie&entity=movie&limit=8`,
-    4000
+    `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=US&media=movie&entity=movie&limit=${limit}`,
+    4500
   );
   if (Array.isArray(data?.results) && data.results.length > 0) {
     return data.results.filter((r) => r.trackId && r.trackName && r.artworkUrl100).map(mapItunesMovie);
@@ -469,6 +488,32 @@ async function discoverItunesMovies(term = 'matrix'): Promise<MediaItem[]> {
       m.genres.some((g) => g.toLowerCase().includes(q)) ||
       m.directors.some((d) => d.toLowerCase().includes(q))
   );
+}
+
+async function discoverItunesByPage(page = 1): Promise<MediaItem[]> {
+  const safePage = Math.max(1, Math.min(8, page));
+  const terms = ITUNES_DISCOVER_TERMS_BY_PAGE[safePage] || ['movie'];
+  const jobs: Array<Promise<MediaItem[]>> = [];
+  if (safePage === 1) {
+    jobs.push(discoverItunesTopMovies());
+  }
+  for (const t of terms) {
+    jobs.push(discoverItunesMovies(t, safePage === 1 ? 10 : 12));
+  }
+  const results = await Promise.allSettled(jobs);
+  const seen = new Set<string>();
+  const out: MediaItem[] = [];
+  for (const r of results) {
+    if (r.status !== 'fulfilled') continue;
+    for (const item of r.value) {
+      const key = item.title.toLowerCase();
+      if (seen.has(item.id) || seen.has(key)) continue;
+      seen.add(item.id);
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -487,15 +532,23 @@ app.get('/api/catalog/health', (_req: Request, res: Response) => {
 
 app.get('/api/catalog/discover', async (req: Request, res: Response) => {
   const type = String(req.query.type || 'all').toLowerCase();
-  const cacheKey = `discover:${type}`;
-  const cached = getCached<MediaItem[]>(cacheKey);
+  const rawPage = Number(req.query.page || 1);
+  const page = Number.isFinite(rawPage) ? Math.max(1, Math.min(8, Math.floor(rawPage))) : 1;
+  const cacheKey = `discover:${type}:p${page}`;
+  const cached = getCached<{ items: MediaItem[]; hasMore: boolean }>(cacheKey);
   if (cached) {
-    return res.json({ items: cached, tmdbConfigured: Boolean(TMDB_KEY), cached: true });
+    return res.json({
+      items: cached.items,
+      page,
+      hasMore: cached.hasMore,
+      tmdbConfigured: Boolean(TMDB_KEY),
+      cached: true,
+    });
   }
 
   let items: MediaItem[] = [];
   if (TMDB_KEY) {
-    items = await discoverTmdb(type);
+    items = await discoverTmdb(type, page);
   }
 
   if (items.length < 6) {
@@ -504,9 +557,9 @@ app.get('/api/catalog/discover', async (req: Request, res: Response) => {
     const needMovies = type === 'all' || type === 'movie';
 
     const [tvMazeRes, jikanRes, moviesRes] = await Promise.allSettled([
-      needTvMaze ? discoverTvMaze() : Promise.resolve({ tv: [], anime: [] }),
-      needJikan ? discoverJikan() : Promise.resolve([]),
-      needMovies ? discoverItunesTopMovies() : Promise.resolve([]),
+      needTvMaze ? discoverTvMaze(page) : Promise.resolve({ tv: [], anime: [] }),
+      needJikan ? discoverJikan(page) : Promise.resolve([]),
+      needMovies ? discoverItunesByPage(page) : Promise.resolve([]),
     ]);
 
     const buckets: MediaItem[][] = [];
@@ -542,11 +595,12 @@ app.get('/api/catalog/discover', async (req: Request, res: Response) => {
         }
       }
     }
-    items = merged.slice(0, 64);
+    items = merged.slice(0, 96);
   }
 
-  setCached(cacheKey, items);
-  return res.json({ items, tmdbConfigured: Boolean(TMDB_KEY), cached: false });
+  const hasMore = page < 8 && items.length >= 10;
+  setCached(cacheKey, { items, hasMore });
+  return res.json({ items, page, hasMore, tmdbConfigured: Boolean(TMDB_KEY), cached: false });
 });
 
 app.get('/api/catalog/search', async (req: Request, res: Response) => {
